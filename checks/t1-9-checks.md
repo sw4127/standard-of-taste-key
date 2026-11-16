@@ -56,8 +56,8 @@ opening whose sentence counted it. Two plays with the same time were counted by 
 
 | # | What to do | What passes | Verdict |
 |---|---|---|---|
-| A | With the panel closed, play two videos for at least 30 seconds each. Open the panel and read its sentence. Close it, play one more video, and open it again. | The first opening says "The Key recorded two plays while this panel was closed." The second says "The Key recorded one play while this panel was closed." | |
-| B | In one Bilibili page, click from one video to another in its list, then back to the first, playing each for at least 30 seconds. Then export. | Each row's `duration_seconds` is its own video's length (the length Bilibili shows for that video), and no row has `heard_seconds` 0. | |
+| A | With the panel closed, play two videos for at least 30 seconds each. Open the panel and read its sentence. Close it, play one more video, and open it again. | The first opening says "The Key recorded two plays while this panel was closed." The second says "The Key recorded one play while this panel was closed." | Passed. The first opening said two plays and the second said one. The export agrees: the first two plays were counted by one opening and the third by a later one. A play whose song lookup was refused was not counted twice. |
+| B | In one Bilibili page, click from one video to another in its list, then back to the first, playing each for at least 30 seconds. Then export. | Each row's `duration_seconds` is its own video's length (the length Bilibili shows for that video), and no row has `heard_seconds` 0. | Passed. After two clicks inside one page, from the first video to the second and back, each row held its own video's length to the second. No row had 0 seconds heard, and no listen was split into two rows. |
 
 **Check 5 begins after this.** Bob's organic listening (check 5 above) starts once this fix is reloaded, so that the
 record it reads is made by the fixed recorder. Recommended before it begins: keep row B's export, then press
