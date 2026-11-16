@@ -17,11 +17,11 @@
 import { fold } from "../checks";
 import { getJson } from "../sources/http";
 import { MB, mbGate, OFFICIAL } from "../sources/musicbrainz";
-import { parseTitle, stripNotes, type Parsed } from "./parse";
+import { artistParts, parseTitle, stripNotes, type Parsed } from "./parse";
 import { hasVersionWord, normalise, type MbRecording } from "./studio";
-import { decide, fetchFor, GENERIC_TITLES, settle, toCandidate, type MatchDeps, type MatchResult } from "./v6";
+import { creditNames, decide, fetchFor, GENERIC_TITLES, settle, toCandidate, type Edit, type MatchDeps, type MatchResult } from "./v6";
 
-export const RULE_VERSION = "v7.2";
+export const RULE_VERSION = "v7.3";
 export type { Candidate, MatchDeps, MatchResult, Silence } from "./v6";
 
 /** Step 1: full-width punctuation read as its half-width twin. 《》 and 【】 are left as they are. */
@@ -216,7 +216,7 @@ export function lastSearchV7(book: Book): string | null {
 export const searchUrlV7 = (q: string) => `${MB}/recording?query=${encodeURIComponent(q)}&limit=100&fmt=json`;
 
 /** The new part of the rule, over recordings already fetched: pure, so fixtures can replay it. */
-export function decideV7(parsed: Parsed, book: Book, found: MbRecording[]): MatchResult {
+export function decideV7(parsed: Parsed, book: Book, found: MbRecording[], edit: Edit = "full"): MatchResult {
   const byId = new Map(found.map((r) => [r.id, r]));
   const all = [...byId.values()];
   const forms = trackForms(book.track);
@@ -233,8 +233,9 @@ export function decideV7(parsed: Parsed, book: Book, found: MbRecording[]): Matc
     const refused = all.some((r) => (r.score ?? 0) >= 85 && artistStands(r, book.outside) && sameTitle(r.title, forms) && !creditFits(r, book));
     return { state: "silent", reason: refused ? "credits differ" : "no candidate", candidates: all.slice(0, 8).map(toCandidate), parsed };
   }
-  const settled = settle(parsed, c, (r) => hasVersionWord(exact.length ? r.title : bare(r.title)));
-  if (settled.state === "silent" && settled.reason === "no studio recording" && c.length === 1 && loneAndPlain(c[0]!)) {
+  const settled = settle(parsed, c, (r) => hasVersionWord(exact.length ? r.title : bare(r.title)), edit);
+  // A clean edit carries its note, so it is never "lone and plain": the lone path is for full videos only.
+  if (edit === "full" && settled.state === "silent" && settled.reason === "no studio recording" && c.length === 1 && loneAndPlain(c[0]!)) {
     const only = c[0]!;
     return { state: "certain", recording: only, candidate: toCandidate(only), candidates: [toCandidate(only)], parsed };
   }
@@ -326,13 +327,104 @@ async function matchBeforeChecks(title: string, d: MatchDeps): Promise<MatchResu
   const parsed = parseTitle(title);
   const book = readBook(title);
   const first = parsed.queries.length ? decide(parsed, await fetchFor(parsed, d)) : decide(parsed, []);
-  if (!book) return first;
+  if (!book) return first.state === "silent" && SECOND_READING_AFTER.has(first.reason) ? secondReading(title, first, d) : first;
   // Re-run of the coverage bar, 2026-11-12: 6.3 named a 2002 duet credited 成龍 VS 鄧麗君 for a title
   // naming 邓丽君 alone. Its result now passes the same credit checks, or the new part decides.
   if (first.state === "certain" ? creditFits(first.recording, book) : FINAL.has(first.reason)) return first;
   const second = decideV7(parsed, book, await fetchV7(book, d));
   // Keep 6.3's candidates for Fix when the new part found none of its own.
   return second.state === "silent" && !second.candidates.length ? { ...second, candidates: first.candidates } : second;
+}
+
+/**
+ * Rule v7.3 (2026-11-15, Bob's exports under v7.2): "The Weeknd-True Colors【Hi-Res】" and
+ * "The Weeknd-Reminder(Clean)【Hi-Res】" were silent at the first step. With no 《》, version 6.3 cuts a
+ * title only at a dash with a space beside it, so the whole title was read as the song and no artist
+ * was read. The second reading runs only after that kind of silence, so every song v7.2 names keeps
+ * its recording:
+ * 1. A title with no dash spaced on either side is cut at a hyphen joining two Latin letters or digits
+ *    ("Artist-Title"), at most MAX_CUTS of them, each cut read exactly as "Artist - Title" is read.
+ * 2. A trailing "(Clean)" or "(Explicit)" is a mark on the video, never part of the song's name.
+ * 3. A video marked "(Clean)" is the clean edit: it takes the earliest clean edit by the named artist.
+ * Every check that keeps wrong songs out still applies to each reading, plus version 7's credit check;
+ * when two cuts name two different recordings, the rule stays silent.
+ */
+const SECOND_READING_AFTER: ReadonlySet<string> = new Set(["the title names no artist", "no candidate"]);
+export const MAX_CUTS = 3;
+const TAGS = /【[^】]*】|\[[^\]]*\]|［[^］]*］/g;
+const EDIT_MARK = /\s*\(\s*(clean|explicit)(?:\s+version)?\s*\)/gi;
+const SPACED_DASH = /\s[-–—]|[-–—]\s/;
+const JOINING_HYPHEN = /(?<=[\p{Script=Latin}\p{N}])-(?=[\p{Script=Latin}\p{N}])/gu;
+
+export interface SecondReading {
+  /** Each way to read the title, as a title version 6.3 reads. */
+  readings: string[];
+  edit: Edit;
+}
+
+export function secondReadings(title: string): SecondReading {
+  let base = halfWidth(title).replace(TAGS, " ").replace(/\s+/g, " ").trim();
+  let edit: Edit = "full";
+  let marked = false;
+  base = base.replace(EDIT_MARK, (_m, w: string) => {
+    marked = true;
+    if (w.toLowerCase() === "clean") edit = "clean";
+    return " ";
+  }).replace(/\s+/g, " ").trim();
+  const readings: string[] = [];
+  if (!SPACED_DASH.test(base)) {
+    const at = [...base.matchAll(JOINING_HYPHEN)].map((m) => m.index!).slice(0, MAX_CUTS);
+    for (const i of at) readings.push(`${base.slice(0, i)} - ${base.slice(i + 1)}`);
+  }
+  if (!readings.length && marked) readings.push(base);
+  return { readings, edit };
+}
+
+/**
+ * The two ways round a cut reading may be read as version 7 reads a 《》 title: the song on one side of
+ * the dash, the names on the other. A leading 「…」 label is a label, never where a name stands.
+ */
+export function booksOf(reading: string): Book[] {
+  const t = reading.replace(/^\s*「[^」]*」/, "").trim();
+  const m = /\s[-–—]+\s?|[-–—]+\s/.exec(t);
+  if (!m) return [];
+  const left = t.slice(0, m.index).trim();
+  const right = t.slice(m.index + m[0].length).trim();
+  return left && right ? [{ track: right, outside: left }, { track: left, outside: right }] : [];
+}
+
+async function secondReading(title: string, first: MatchResult, d: MatchDeps): Promise<MatchResult> {
+  const { readings, edit } = secondReadings(title);
+  const named = new Map<string, MatchResult & { state: "certain" }>();
+  let further: MatchResult | null = null;
+  for (const reading of readings) {
+    const parsed = parseTitle(reading);
+    if (!parsed.queries.length) continue;
+    // First as version 6.3 reads "Artist - Title", with version 7's credit check on what it names.
+    const r = decide(parsed, await fetchFor(parsed, d), edit);
+    if (r.state === "certain" && creditFits(r.recording, { track: "", outside: reading })) {
+      named.set(r.recording.id, r);
+      continue;
+    }
+    if (r.state === "certain") further ??= { state: "silent", reason: "credits differ", candidates: r.candidates, parsed };
+    else if (!SECOND_READING_AFTER.has(r.reason)) further ??= r;
+    // Then as version 7 reads a 《》 title, each way round: its searches ask for official releases only,
+    // so a much-recorded song's studio original is not lost among its live takes.
+    for (const book of booksOf(reading)) {
+      // Where the cut falls is a guess, so a name merely standing in the other side is not enough here:
+      // a credited name must be one whole name read from it, version 6.3's own artist rule. Otherwise
+      // "Juniper Varga-Say Eh-Oh" cut as "Juniper Varga-Say Eh - Oh" could name a song "Oh" by "Say Eh".
+      const names = artistParts(book.outside).map(normalise);
+      const found = (await fetchV7(book, d)).filter((x) => names.some((n) => creditNames(x).has(n)));
+      const r7 = decideV7(parsed, book, found, edit);
+      if (r7.state === "certain") named.set(r7.recording.id, r7);
+      else if (r7.reason !== "no candidate") further ??= r7;
+    }
+  }
+  const own = (r: MatchResult): MatchResult => ({ ...r, parsed: { ...r.parsed, title } });
+  if (named.size === 1) return own([...named.values()][0]!);
+  if (named.size > 1) return own({ state: "silent", reason: "different artists", candidates: [...named.values()].map((r) => r.candidate), parsed: first.parsed });
+  return further ? own(further) : first;
 }
 
 /** FR-CORE-1 v7, step 5: why no song is named, in one line for the card. */

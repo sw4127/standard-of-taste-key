@@ -12,7 +12,7 @@ import { it } from "vitest";
 import { MATCH_FIXTURES } from "../core/src/match/fixtures";
 import { parseTitle, stripNotes } from "../core/src/match/parse";
 import { normalise, type MbRecording } from "../core/src/match/studio";
-import { matchTitle, readBook, sameTitle, stands, trackForms } from "../core/src/match/v7";
+import { matchTitle, readBook, sameTitle, secondReadings, stands, trackForms } from "../core/src/match/v7";
 import { Gate } from "../core/src/sources/http";
 
 const live = (u: string) => fetch(u, { headers: { "User-Agent": "StandardOfTaste-TheKey/0.1 (private prototype; fixture recording)" } });
@@ -23,7 +23,8 @@ const FILES = { "50": join(dir, "fixtures-mb.json"), "100": join(dir, "fixtures-
 function trim(r: MbRecording, title: string): MbRecording {
   const p = parseTitle(title);
   const book = readBook(title);
-  const tracks = p.queries.map((q) => normalise(q.track));
+  // Rule v7.3: the tracks of a second reading ("Artist-Title" cut at its hyphen) count too.
+  const tracks = [p, ...secondReadings(title).readings.map(parseTitle)].flatMap((x) => x.queries.map((q) => normalise(q.track)));
   const maybe = tracks.includes(normalise(stripNotes(r.title))) || (!!book && sameTitle(r.title, trackForms(book.track)));
   return {
     id: r.id, score: r.score, title: r.title, disambiguation: r.disambiguation || undefined, "first-release-date": r["first-release-date"], length: r.length ?? undefined,

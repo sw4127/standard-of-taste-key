@@ -8,10 +8,13 @@
  * - "v7": the four videos Bob could not get named or fixed in Stage 9 (2026-11-09), each with the studio
  *   original MusicBrainz holds (checked on its API that day), and three titles whose 《》 holds a film,
  *   a show or an album and no song (written for the rework; they must stay silent or name the right song).
+ * - "v7.3": titles with no 《》 written "Artist-Title" with no spaces (rule v7.3, 2026-11-15). One is from Bob's
+ *   coverage paste of 2026-11-12 (run 2), a song whose own name holds a hyphen; the rest are synthetic titles of
+ *   that form, written for the rework from songs MusicBrainz holds, never copied from a listener's record.
  * A match answer names the song, its credit and its first release as the hand check saw them.
  */
 export interface MatchFixture {
-  set: "stage6" | "fresh" | "run2" | "v7";
+  set: "stage6" | "fresh" | "run2" | "v7" | "v7.3";
   title: string;
   answer: { song: string; credit: string; first?: string; recording_id?: string; check?: string } | { silent: string };
 }
@@ -1744,5 +1747,13 @@ export const MATCH_FIXTURES: MatchFixture[] = [
   "set": "v7",
   "title": "百万级装备听 周杰伦《叶惠美》整张专辑【Hi-Res】",
   "answer": { "silent": "the 《》 holds an album, not a song" }
- }
+ },
+ { "set": "v7.3", "title": "「节日快乐」Teletubbies Say Eh-Oh! 天线宝宝说你好！", "answer": { "silent": "a hyphen inside the song's own name; no artist is named (run 2 open half: MusicBrainz holds nothing under it)" } },
+ { "set": "v7.3", "title": "Coldplay-Yellow【Hi-Res无损】", "answer": { "song": "Yellow", "credit": "Coldplay", "first": "2000", "recording_id": "729cf505", "check": "right: the Parachutes original, the recording acceptance (b) names" } },
+ { "set": "v7.3", "title": "Yellow-Coldplay", "answer": { "song": "Yellow", "credit": "Coldplay", "first": "2000", "recording_id": "729cf505", "check": "right: read the other way round" } },
+ { "set": "v7.3", "title": "Glass Animals-Heat Waves【Hi-Res无损】", "answer": { "song": "Heat Waves", "credit": "Glass Animals", "first": "2020-06-29", "recording_id": "9f61e4a7", "check": "right: the recording acceptance (b) names" } },
+ { "set": "v7.3", "title": "The Weeknd-Blinding Lights【𝗛𝗶-𝗥𝗲𝘀无损】", "answer": { "song": "Blinding Lights", "credit": "The Weeknd", "first": "2019-11-29", "recording_id": "1a67e215", "check": "right: the recording acceptance (b) names" } },
+ { "set": "v7.3", "title": "Ne-Yo-So Sick", "answer": { "song": "So Sick", "credit": "Ne-Yo", "first": "2005-11", "recording_id": "c0ea7aa7", "check": "right: on In My Own Words (official album, 2006-02-27), hand-checked on MusicBrainz 2026-11-15; the second cut, Ne-Yo, is read" } },
+ { "set": "v7.3", "title": "Post Malone-Sunflower(Clean)【Hi-Res无损】", "answer": { "silent": "no clean studio edit found by the rule's searches" } },
+ { "set": "v7.3", "title": "The Weeknd-Starboy(Clean)【Hi-Res无损】", "answer": { "song": "Starboy", "credit": "The Weeknd feat. Daft Punk", "first": "2016-09-22", "recording_id": "ebd8f597", "check": "right: the clean edit on the Starboy single (2016-09-22) and the album's clean editions, hand-checked on MusicBrainz 2026-11-15" } }
 ];

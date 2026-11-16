@@ -104,8 +104,15 @@ export function creditNames(r: MbRecording): Set<string> {
   return out;
 }
 
+/**
+ * Which edit the video is. "full" is the rule as it always was: the earliest recording that is not a
+ * clean edit. "clean" (rule v7.3) is only for a video whose own title marks it "(Clean)": the earliest
+ * clean edit, since v7.2 could never name such a video.
+ */
+export type Edit = "full" | "clean";
+
 /** The rule itself, over recordings already fetched: pure, so every fixture can replay it. */
-export function decide(parsed: Parsed, found: MbRecording[]): MatchResult {
+export function decide(parsed: Parsed, found: MbRecording[], edit: Edit = "full"): MatchResult {
   const byId = new Map(found.map((r) => [r.id, r]));
   const all = [...byId.values()];
   const candidates = (rs: MbRecording[]) => rs.slice(0, 8).map(toCandidate);
@@ -122,7 +129,7 @@ export function decide(parsed: Parsed, found: MbRecording[]): MatchResult {
     }),
   );
   if (!c.length) return { state: "silent", reason: "no candidate", candidates: candidates(all), parsed };
-  return settle(parsed, c);
+  return settle(parsed, c, undefined, edit);
 }
 
 /**
@@ -130,7 +137,7 @@ export function decide(parsed: Parsed, found: MbRecording[]): MatchResult {
  * version 6.3 and version 7 so that both end the same way. `versionWord` says whether a recording's
  * title carries a version word; version 7 passes its own reading of bracketed notes.
  */
-export function settle(parsed: Parsed, c: MbRecording[], versionWord: (r: MbRecording) => boolean = (r) => hasVersionWord(r.title)): MatchResult {
+export function settle(parsed: Parsed, c: MbRecording[], versionWord: (r: MbRecording) => boolean = (r) => hasVersionWord(r.title), edit: Edit = "full"): MatchResult {
   const candidates = (rs: MbRecording[]) => rs.slice(0, 8).map(toCandidate);
   const studio = c
     .map((r) => {
@@ -141,8 +148,8 @@ export function settle(parsed: Parsed, c: MbRecording[], versionWord: (r: MbReco
     .filter((o) => o.good.length && (parsed.version || (OK_DISAMBIGUATION.test((o.r.disambiguation ?? "").trim()) || !(o.r.disambiguation ?? "").trim()) && !versionWord(o.r)));
   if (!studio.length) return { state: "silent", reason: "no studio recording", candidates: candidates(c), parsed };
   if (new Set(studio.map((o) => lead(o.r))).size > 1) return { state: "silent", reason: "different artists", candidates: candidates(c), parsed };
-  const full = studio.filter((o) => !/clean/i.test(o.r.disambiguation ?? ""));
-  if (!full.length) return { state: "silent", reason: "only clean edits", candidates: candidates(c), parsed };
+  const full = studio.filter((o) => /clean/i.test(o.r.disambiguation ?? "") === (edit === "clean"));
+  if (!full.length) return { state: "silent", reason: edit === "clean" ? "no studio recording" : "only clean edits", candidates: candidates(c), parsed };
   full.sort((a, b) => (a.first ?? "9").localeCompare(b.first ?? "9") || b.good.length - a.good.length);
   const o = full[0]!;
   const days = (a: string, b: string) => Math.abs((Date.parse(a) - Date.parse(b)) / 864e5);

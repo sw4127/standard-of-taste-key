@@ -10,8 +10,8 @@ import MB_V6 from "./match/fixtures-mb.json";
 import MB_V7 from "./match/fixtures-mb-v7.json";
 import { parseTitle, stripNotes } from "./match/parse";
 import { normalise, type MbRecording } from "./match/studio";
-import { decide, fetchFor } from "./match/v6";
-import { artistStands, bare, decideV7, halfWidth, isRemovedVideoTitle, lastChecks, matchTitle, versionNamed, outsideParts, readBook, RULE_VERSION, sameTitle, searchesV7, silenceLine, stands, trackForms, type MatchResult } from "./match/v7";
+import { decide, fetchFor, searchesFor } from "./match/v6";
+import { artistStands, bare, decideV7, halfWidth, isRemovedVideoTitle, lastChecks, matchTitle, MAX_CUTS, secondReadings, versionNamed, outsideParts, readBook, RULE_VERSION, sameTitle, searchesV7, silenceLine, stands, trackForms, type MatchResult } from "./match/v7";
 import { Gate } from "./sources/http";
 
 const artist = (name: string, aliases: string[] = []) => ({ name, artist: { id: name, name, aliases: aliases.map((a) => ({ name: a })) } });
@@ -341,5 +341,113 @@ describe("run 2 of the coverage bar, 2026-11-12: two checks that only make the r
   it("either silence says \"I couldn't read this title.\"", () => {
     const t = "Juniper Varga《Glass Harbour》";
     expect(silenceLine(lastChecks(t, certain(t, plain(358_000)), { videoSeconds: 822 }))).toBe("I couldn't read this title.");
+  });
+});
+
+describe("rule v7.3, 2026-11-15: a second reading of a title with no 《》, only after the rule read no artist", () => {
+  const JV = [artist("Juniper Varga")];
+  /** A stand-in MusicBrainz: the recordings whose title is the searched track, by any searched artist or none. */
+  const fake = (recs: MbRecording[]) => {
+    const sent: string[] = [];
+    const fetchFn = async (url: string) => {
+      const q = new URL(url).searchParams.get("query")!;
+      sent.push(q);
+      const track = /recording:"((?:[^"\\]|\\.)*)"/.exec(q)?.[1] ?? "";
+      const names = [...q.matchAll(/artist:"((?:[^"\\]|\\.)*)"/g)].map((m) => normalise(m[1]!));
+      const hit = recs.filter((r) => normalise(r.title) === normalise(track) && (!names.length || (r["artist-credit"] ?? []).some((a) => names.includes(normalise(a.name)))));
+      return { ok: true, status: 200, json: async () => ({ recordings: hit }) };
+    };
+    return { deps: { fetchFn, gate: new Gate(0) }, sent };
+  };
+  const run = (title: string, recs: MbRecording[], videoSeconds?: number) => matchTitle(title, fake(recs).deps, { videoSeconds });
+
+  it("cuts at a hyphen joining two Latin letters or digits, only when no dash has a space beside it; tags, CJK and spaced dashes are never cut", () => {
+    expect(secondReadings("Juniper Varga-Glass Harbour【𝐇𝐢-𝐑𝐞𝐬无损】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full" });
+    expect(secondReadings("Juniper Varga-Glass Harbour [Hi-Res]").readings).toEqual(["Juniper Varga - Glass Harbour"]);
+    expect(secondReadings("Juniper Varga - Glass-Harbour").readings).toEqual([]); // a spaced dash: version 6.3 already reads it
+    expect(secondReadings("甲乙丙-玻璃港").readings).toEqual([]); // only Latin letters and digits are joined
+    expect(secondReadings("Lin-Mae-Glass Harbour").readings).toEqual(["Lin - Mae-Glass Harbour", "Lin-Mae - Glass Harbour"]);
+    expect(secondReadings("A1-B2-C3-D4-E5").readings).toHaveLength(MAX_CUTS);
+  });
+  it("a trailing (Clean) or (Explicit) is a mark on the video; (Clean) asks for the clean edit", () => {
+    expect(secondReadings("Juniper Varga-Glass Harbour(Clean)【Hi-Res】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean" });
+    expect(secondReadings("Juniper Varga-Glass Harbour (Explicit)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full" });
+    expect(secondReadings("Juniper Varga - Glass Harbour (Clean Version)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean" });
+    expect(secondReadings("Juniper Varga - Glass Harbour")).toEqual({ readings: [], edit: "full" });
+  });
+  it("names the studio recording read either way round, through every check version 6.3 applies", async () => {
+    const original = { ...rec("original", "Glass Harbour", JV, [rel("2016-11-25")]), length: 206_000 };
+    expect(outcome(await run("Juniper Varga-Glass Harbour【Hi-Res】", [original], 207))).toBe("original");
+    expect(outcome(await run("Glass Harbour-Juniper Varga", [original]))).toBe("original");
+    expect((await run("Juniper Varga-Glass Harbour", [original])).parsed.title).toBe("Juniper Varga-Glass Harbour");
+    expect(outcome(await run("Juniper Varga-Glass Harbour", [original], 300))).toBe("lengths differ");
+    expect(outcome(await run("Juniper Varga-Glass Harbour", [rec("live", "Glass Harbour", JV, [rel("2015-01-01", "Album", ["Live"])])]))).toBe("no studio recording");
+    expect(outcome(await run("Juniper Varga-Glass Harbour", [rec("other", "Glass Harbour", [artist("Ottilie Sand")])]))).toBe("the title names no artist");
+    expect(outcome(await run("Juniper Varga-Glass Harbour", []))).toBe("the title names no artist");
+  });
+  it("version 7's credit check applies: a co-credited artist the title leaves out refuses the recording", async () => {
+    const pair = [{ ...artist("Juniper Varga"), joinphrase: " & " }, artist("Ottilie Sand")];
+    const duet = rec("duet", "Glass Harbour", pair);
+    expect(outcome(await run("Juniper Varga-Glass Harbour", [duet]))).toBe("credits differ");
+    expect(outcome(await run("Juniper Varga&Ottilie Sand-Glass Harbour", [duet]))).toBe("duet");
+  });
+  it("a hyphen inside a song's own name is cut too, and the wrong cut finds nothing", async () => {
+    const song = rec("eh", "Say Eh-Oh", JV);
+    // The first cut reads "Say Eh-Oh" by Juniper Varga; the second reads "Oh" by "Juniper Varga-Say Eh" and finds nothing.
+    expect(outcome(await run("Juniper Varga-Say Eh-Oh", [song, rec("oh", "Oh", [artist("Say Eh")])]))).toBe("eh");
+    // With the true song missing, the wrong cut still names nothing: "Say Eh" is not a whole name read from "Juniper Varga-Say Eh".
+    expect((await run("Juniper Varga-Say Eh-Oh", [rec("oh", "Oh", [artist("Say Eh")], [rel("2010-01-01", "Single")])])).state).toBe("silent");
+  });
+  it("two cuts that name two different recordings: silent", async () => {
+    const a = rec("a", "Mae-Glass Harbour", [artist("Lin")]);
+    const b = rec("b", "Glass Harbour", [artist("Lin-Mae")]);
+    const r = await run("Lin-Mae-Glass Harbour", [a, b]);
+    expect(outcome(r)).toBe("different artists");
+    expect(r.candidates.map((c) => c.recording_id).sort()).toEqual(["a", "b"]);
+  });
+  it("a video marked (Clean) takes the earliest clean edit; with no clean edit it stays silent; a full video never takes one", async () => {
+    const full = rec("full", "Glass Harbour", JV, [rel("2016-11-25")], "explicit");
+    const clean = rec("clean", "Glass Harbour", JV, [rel("2016-11-24")], "clean");
+    const atmos = rec("atmos", "Glass Harbour", JV, [rel("2021-01-01")], "Dolby Atmos mix, clean");
+    expect(outcome(await run("Juniper Varga-Glass Harbour(Clean)【Hi-Res】", [full, clean, atmos]))).toBe("clean");
+    expect(outcome(await run("Juniper Varga - Glass Harbour (Clean)", [full, clean]))).toBe("clean"); // the mark alone, with a spaced dash
+    expect(outcome(await run("Juniper Varga-Glass Harbour(Clean)", [full]))).toBe("no studio recording");
+    expect(outcome(await run("Juniper Varga-Glass Harbour", [full, clean]))).toBe("full");
+    expect(outcome(await run("Juniper Varga-Glass Harbour(Explicit)", [full, clean]))).toBe("full");
+  });
+  it("never runs after a silence about candidates version 6.3 found", async () => {
+    const { deps, sent } = fake([rec("live", "Glass Harbour", JV, [rel("2015-01-01", "Album", ["Live"])])]);
+    expect(outcome(await matchTitle("Juniper Varga - Glass Harbour", deps))).toBe("no studio recording");
+    expect(sent).toEqual(searchesFor(parseTitle("Juniper Varga - Glass Harbour")).withArtist); // only version 6.3's own searches
+  });
+  it("a silence about a candidate version 6.3 found is kept, even when the mark is stripped and a second reading would name another", async () => {
+    // 6.3 reads the track as "Glass Harbour (Explicit" and finds a live "Glass Harbour (Explicit)": no studio recording, and that stands.
+    const live = rec("live", "Glass Harbour (Explicit)", JV, [rel("2015-01-01", "Album", ["Live"])]);
+    expect(outcome(await run("Juniper Varga - Glass Harbour (Explicit)", [live, rec("studio", "Glass Harbour", JV)]))).toBe("no studio recording");
+  });
+  it("for a clean video, a lone recording with no note is never taken as the clean edit", () => {
+    const t = "Juniper Varga - Glass Harbour";
+    const plain: MbRecording = { id: "plain", title: "Glass Harbour", score: 100, "artist-credit": [artist("Juniper Varga")], releases: [{ id: "x" }] };
+    expect(outcome(decideV7(parseTitle(t), { track: "Glass Harbour", outside: "Juniper Varga" }, [plain]))).toBe("plain");
+    expect(decideV7(parseTitle(t), { track: "Glass Harbour", outside: "Juniper Varga" }, [plain], "clean").state).toBe("silent");
+  });
+  it("a 《》 inside a 《》: the track is the outer pair with its note removed, and the names outside it stand", async () => {
+    const t = "Juniper Varga&Ottilie Sand《Glass Harbour（《Lantern Year》片尾曲）》百万豪装录音棚大声听";
+    const book = readBook(t)!;
+    expect(book.track).toBe("Glass Harbour(《Lantern Year》片尾曲)");
+    expect(trackForms(book.track)).toEqual(["Glass Harbour"]);
+    expect(book.outside).toBe("Juniper Varga&Ottilie Sand 百万豪装录音棚大声听");
+    const pair = [{ ...artist("Juniper Varga"), joinphrase: " & " }, artist("Ottilie Sand")];
+    const duo = rec("duo", "Glass Harbour", pair);
+    expect(outcome(await run(t, [duo]))).toBe("duo");
+    expect(silenceLine(await run(t, []))).toBe("This song is not on MusicBrainz.");
+  });
+  it("the v7.3 fixtures, from recorded MusicBrainz answers: each named with its hand-checked recording, or silent", () => {
+    const set = results.filter((x) => x.f.set === "v7.3");
+    expect(set).toHaveLength(8);
+    for (const { f, v7 } of set) {
+      if ("silent" in f.answer) expect(v7.state, f.title).toBe("silent");
+      else expect(v7.state === "certain" && v7.recording.id.slice(0, 8), f.title).toBe(f.answer.recording_id);
+    }
   });
 });
