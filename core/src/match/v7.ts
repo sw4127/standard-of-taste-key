@@ -348,18 +348,27 @@ async function matchBeforeChecks(title: string, d: MatchDeps): Promise<MatchResu
  * 3. A video marked "(Clean)" is the clean edit: it takes the earliest clean edit by the named artist.
  * Every check that keeps wrong songs out still applies to each reading, plus version 7's credit check;
  * when two cuts name two different recordings, the rule stays silent.
+ *
+ * Coverage run 4 (2026-11-15), from the format of Bob's paste of this uploader's titles, before any
+ * result: its titles are mostly Chinese, "许茹芸-执着【Hi-Res】" and "宋冬野 - 安和桥【Hi-Res】". Version 6.3
+ * reads only the Latin letters of a title with no 《》, so it reads nothing in these. So:
+ * 4. The hyphen may join letters of any script, and a title holding Chinese, Japanese or Korean with a
+ *    spaced dash is read again as it stands. These readings go to version 7's path only (6.3 would read
+ *    the same Latin letters again), under the same whole-name rule for the artist.
  */
-const SECOND_READING_AFTER: ReadonlySet<string> = new Set(["the title names no artist", "no candidate"]);
+const SECOND_READING_AFTER: ReadonlySet<string> = new Set(["the title names no artist", "no candidate", "the title names no song"]);
 export const MAX_CUTS = 3;
 const TAGS = /【[^】]*】|\[[^\]]*\]|［[^］]*］/g;
 const EDIT_MARK = /\s*\(\s*(clean|explicit)(?:\s+version)?\s*\)/gi;
 const SPACED_DASH = /\s[-–—]|[-–—]\s/;
-const JOINING_HYPHEN = /(?<=[\p{Script=Latin}\p{N}])-(?=[\p{Script=Latin}\p{N}])/gu;
+const JOINING_HYPHEN = /(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu;
 
 export interface SecondReading {
   /** Each way to read the title, as a title version 6.3 reads. */
   readings: string[];
   edit: Edit;
+  /** Whether version 6.3 reads these readings too: only when they differ from the title 6.3 has read. */
+  again: boolean;
 }
 
 export function secondReadings(title: string): SecondReading {
@@ -376,8 +385,10 @@ export function secondReadings(title: string): SecondReading {
     const at = [...base.matchAll(JOINING_HYPHEN)].map((m) => m.index!).slice(0, MAX_CUTS);
     for (const i of at) readings.push(`${base.slice(0, i)} - ${base.slice(i + 1)}`);
   }
-  if (!readings.length && marked) readings.push(base);
-  return { readings, edit };
+  if (readings.length) return { readings, edit, again: true };
+  if (marked) return { readings: [base], edit, again: true };
+  if (SPACED_DASH.test(base) && hasCjk(base)) return { readings: [base], edit, again: false };
+  return { readings: [], edit, again: false };
 }
 
 /**
@@ -394,20 +405,21 @@ export function booksOf(reading: string): Book[] {
 }
 
 async function secondReading(title: string, first: MatchResult, d: MatchDeps): Promise<MatchResult> {
-  const { readings, edit } = secondReadings(title);
+  const { readings, edit, again } = secondReadings(title);
   const named = new Map<string, MatchResult & { state: "certain" }>();
   let further: MatchResult | null = null;
   for (const reading of readings) {
     const parsed = parseTitle(reading);
-    if (!parsed.queries.length) continue;
     // First as version 6.3 reads "Artist - Title", with version 7's credit check on what it names.
-    const r = decide(parsed, await fetchFor(parsed, d), edit);
-    if (r.state === "certain" && creditFits(r.recording, { track: "", outside: reading })) {
-      named.set(r.recording.id, r);
-      continue;
+    if (again && parsed.queries.length) {
+      const r = decide(parsed, await fetchFor(parsed, d), edit);
+      if (r.state === "certain" && creditFits(r.recording, { track: "", outside: reading })) {
+        named.set(r.recording.id, r);
+        continue;
+      }
+      if (r.state === "certain") further ??= { state: "silent", reason: "credits differ", candidates: r.candidates, parsed };
+      else if (!SECOND_READING_AFTER.has(r.reason)) further ??= r;
     }
-    if (r.state === "certain") further ??= { state: "silent", reason: "credits differ", candidates: r.candidates, parsed };
-    else if (!SECOND_READING_AFTER.has(r.reason)) further ??= r;
     // Then as version 7 reads a 《》 title, each way round: its searches ask for official releases only,
     // so a much-recorded song's studio original is not lost among its live takes.
     for (const book of booksOf(reading)) {
@@ -416,6 +428,8 @@ async function secondReading(title: string, first: MatchResult, d: MatchDeps): P
       // "Juniper Varga-Say Eh-Oh" cut as "Juniper Varga-Say Eh - Oh" could name a song "Oh" by "Say Eh".
       const names = artistParts(book.outside).map(normalise);
       const found = (await fetchV7(book, d)).filter((x) => names.some((n) => creditNames(x).has(n)));
+      // A version word inside a Chinese song's own name ("猫与钢琴", 钢琴 piano) needs no care here: the
+      // recording's title carries the same word, so the last checks find the version on it.
       const r7 = decideV7(parsed, book, found, edit);
       if (r7.state === "certain") named.set(r7.recording.id, r7);
       else if (r7.reason !== "no candidate") further ??= r7;

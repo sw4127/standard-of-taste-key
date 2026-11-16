@@ -189,6 +189,9 @@ export const V7_NEW_MATCHES_CHECKED: Record<string, string> = {
   "Martynas Levickis&David Garrett《Por Una Cabeza（一步之遥）》百万豪装录音棚大声听": "Right: Por una cabeza · Martynas with David Garrett, on the album Martynas (2013-10); Martynas Levickis is a listed alias.",
   "邓丽君《我只在乎你》百万豪装录音棚大声听": "Right: 我只在乎你 · 鄧麗君, earliest official studio release 酒醉的探戈 (1986-12-25), the Mandarin original.",
   "棱镜乐队《这是我一生中最勇敢的瞬间》百万豪装录音棚大声听": "Right: 这是我一生中最勇敢的瞬间 · 棱镜, on 我想以世纪和你在一起 (2019-12-31).",
+  // Rule v7.3 (2026-11-15), hand-checked on MusicBrainz that day.
+  "「蜘蛛侠：纵横宇宙｜百万级装备试听」Self Love - Metro Boomin，Coi Leray": "Right: Self Love · Metro Boomin & Coi Leray, on the Across the Spider-Verse soundtrack album (2023-06-02); the title's label names the film.",
+  "「小众仙品」On My Own - Ollie": "NOT PROVABLE, not counted as right: the only On My Own by any of the 14 artists named Ollie on MusicBrainz, the Canadian rapper's (album of 2026-10-23). The Stage 6 copy holds neither the video's date nor its length, so whether the video is that recording cannot be shown. Same-named artists are a limit of every version of the rule.",
 };
 
 describe(`every fixture under rule ${RULE_VERSION}`, () => {
@@ -362,18 +365,18 @@ describe("rule v7.3, 2026-11-15: a second reading of a title with no 《》, onl
   const run = (title: string, recs: MbRecording[], videoSeconds?: number) => matchTitle(title, fake(recs).deps, { videoSeconds });
 
   it("cuts at a hyphen joining two Latin letters or digits, only when no dash has a space beside it; tags, CJK and spaced dashes are never cut", () => {
-    expect(secondReadings("Juniper Varga-Glass Harbour【𝐇𝐢-𝐑𝐞𝐬无损】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full" });
+    expect(secondReadings("Juniper Varga-Glass Harbour【𝐇𝐢-𝐑𝐞𝐬无损】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full", again: true });
     expect(secondReadings("Juniper Varga-Glass Harbour [Hi-Res]").readings).toEqual(["Juniper Varga - Glass Harbour"]);
     expect(secondReadings("Juniper Varga - Glass-Harbour").readings).toEqual([]); // a spaced dash: version 6.3 already reads it
-    expect(secondReadings("甲乙丙-玻璃港").readings).toEqual([]); // only Latin letters and digits are joined
+    expect(secondReadings("Juniper Varga--Glass Harbour").readings).toEqual([]); // a hyphen beside a hyphen joins no two letters
     expect(secondReadings("Lin-Mae-Glass Harbour").readings).toEqual(["Lin - Mae-Glass Harbour", "Lin-Mae - Glass Harbour"]);
     expect(secondReadings("A1-B2-C3-D4-E5").readings).toHaveLength(MAX_CUTS);
   });
   it("a trailing (Clean) or (Explicit) is a mark on the video; (Clean) asks for the clean edit", () => {
-    expect(secondReadings("Juniper Varga-Glass Harbour(Clean)【Hi-Res】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean" });
-    expect(secondReadings("Juniper Varga-Glass Harbour (Explicit)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full" });
-    expect(secondReadings("Juniper Varga - Glass Harbour (Clean Version)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean" });
-    expect(secondReadings("Juniper Varga - Glass Harbour")).toEqual({ readings: [], edit: "full" });
+    expect(secondReadings("Juniper Varga-Glass Harbour(Clean)【Hi-Res】")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean", again: true });
+    expect(secondReadings("Juniper Varga-Glass Harbour (Explicit)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "full", again: true });
+    expect(secondReadings("Juniper Varga - Glass Harbour (Clean Version)")).toEqual({ readings: ["Juniper Varga - Glass Harbour"], edit: "clean", again: true });
+    expect(secondReadings("Juniper Varga - Glass Harbour")).toEqual({ readings: [], edit: "full", again: false });
   });
   it("names the studio recording read either way round, through every check version 6.3 applies", async () => {
     const original = { ...rec("original", "Glass Harbour", JV, [rel("2016-11-25")]), length: 206_000 };
@@ -430,6 +433,30 @@ describe("rule v7.3, 2026-11-15: a second reading of a title with no 《》, onl
     const plain: MbRecording = { id: "plain", title: "Glass Harbour", score: 100, "artist-credit": [artist("Juniper Varga")], releases: [{ id: "x" }] };
     expect(outcome(decideV7(parseTitle(t), { track: "Glass Harbour", outside: "Juniper Varga" }, [plain]))).toBe("plain");
     expect(decideV7(parseTitle(t), { track: "Glass Harbour", outside: "Juniper Varga" }, [plain], "clean").state).toBe("silent");
+  });
+  it("coverage run 4: Chinese titles with no 《》, cut at a hyphen or read at a spaced dash, by version 7's path only", async () => {
+    expect(secondReadings("甲乙丙-玻璃港【Hi-Res】")).toEqual({ readings: ["甲乙丙 - 玻璃港"], edit: "full", again: true });
+    expect(secondReadings("甲乙丙 - 玻璃港【Hi-Res】")).toEqual({ readings: ["甲乙丙 - 玻璃港"], edit: "full", again: false });
+    expect(secondReadings("Juniper Varga - Glass Harbour").readings).toEqual([]); // Latin with a spaced dash: version 6.3 already read it whole
+    const glass = rec("glass", "玻璃港", [artist("甲乙丙")], [rel("2014-01-01")]);
+    expect(outcome(await run("甲乙丙-玻璃港【Hi-Res】", [glass]))).toBe("glass");
+    expect(outcome(await run("甲乙丙 - 玻璃港【Hi-Res】", [glass]))).toBe("glass");
+    expect(outcome(await run("玻璃港 - 甲乙丙", [glass]))).toBe("glass");
+    expect(outcome(await run("Juniper甲乙丙-玻璃港", [glass]))).toBe("glass"); // a name mixing scripts is tried as its parts
+  });
+  it("coverage run 4: a version word that is the Chinese song's own name is no version; one outside it still is", async () => {
+    const cat = rec("cat", "猫与钢琴", [artist("甲乙丙")], [rel("2014-01-01")]);
+    expect(outcome(await run("甲乙丙-猫与钢琴【Hi-Res】", [cat]))).toBe("cat");
+    expect((await run("甲乙丙-玻璃港(钢琴版)", [rec("glass", "玻璃港", [artist("甲乙丙")])])).state).toBe("silent");
+  });
+  it("coverage run 4: a Chinese name standing inside the other side is not enough; it must be one whole name read from it", async () => {
+    const decoy = rec("decoy", "戊己", [artist("乙丙")], [rel("2010-01-01", "Single")]);
+    expect((await run("甲乙丙丁-戊己", [decoy])).state).toBe("silent");
+    expect(outcome(await run("甲乙丙丁-戊己", [decoy, rec("right", "戊己", [artist("甲乙丙丁")])]))).toBe("right");
+  });
+  it("coverage run 4: a long video of an album or a mix is never named as one song", async () => {
+    const song = { ...rec("song", "玻璃港", [artist("群星")]), length: 240_000 };
+    expect(outcome(await run("群星 - 玻璃港", [song], 3794))).toBe("lengths differ");
   });
   it("a 《》 inside a 《》: the track is the outer pair with its note removed, and the names outside it stand", async () => {
     const t = "Juniper Varga&Ottilie Sand《Glass Harbour（《Lantern Year》片尾曲）》百万豪装录音棚大声听";
