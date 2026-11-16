@@ -504,6 +504,23 @@ describe("the catch-up when the panel opens (core/ui/catchup.ts, FR-T1.9 point 3
     expect(lengths).toEqual([200, 200, 200]);
     expect(p.getState().plays.every(needsRule)).toBe(true);
   });
+  it("sends each search once per run: two plays of one video ask MusicBrainz once (whole-build red-team, FR-CORE-1 v7.3)", async () => {
+    const p = await freshPanel();
+    p.seedForTests({ plays: ["a", "b"].map((x, i) => waitingRow(x, `2026-11-14T2${i}:00:00`, { page_title: "Juniper Varga-Glass Harbour【Hi-Res】" })) });
+    const searches: string[] = [];
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url.includes("/recording?")) searches.push(url);
+      return { ok: true, status: 200, json: async () => ({ recordings: [] }) };
+    });
+    const { Gate } = await import("./sources/http");
+    const { matchTitle } = await import("./match/v7");
+    const gate = new Gate(0);
+    const match = (t: string, d: Parameters<typeof matchTitle>[1], o?: Parameters<typeof matchTitle>[2]) => matchTitle(t, { ...d, gate }, o);
+    const out = await p.catchUp({ fetchFn, match: match as never });
+    expect(out).toMatchObject({ silent: 2, failed: 0 });
+    expect(searches.length).toBeGreaterThan(0);
+    expect(new Set(searches).size).toBe(searches.length); // no search sent twice
+  });
   it("skips the play on screen, uses a fix made before with no call, and never re-rules a fixed play", async () => {
     const p = await freshPanel();
     const fixedBefore = waitingRow("old", "2026-11-13T20:00:00", { match_state: "fixed by me", recording_id: "rec-mine", song_title: "My pick", match_rule_version: "v7.2" });

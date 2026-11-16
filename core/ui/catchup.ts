@@ -44,6 +44,11 @@ async function run(d: CatchUpDeps): Promise<CatchUpResult> {
   const out: CatchUpResult = { named: 0, silent: 0, fixed: 0, failed: 0, stopped: false };
   const waiting = getState().plays.filter(needsRule).sort((a, b) => a.started_at.localeCompare(b.started_at)).map((p) => p.play_id);
   let failuresInRow = 0;
+  // One answer cache for the run (FR-CORE-1 v7.3 build, whole-build red-team, 2026-11-15): a video played
+  // many times with the panel closed sends each of its searches once, not once per play. Rule v7.3 sends
+  // more searches for some titles than v7.2, and every repeat was one more chance of a "busy" refusal,
+  // three of which in a row stop the run. Only answers MusicBrainz gave are kept; a refusal is not.
+  const cache = new Map<string, unknown>();
   for (const id of waiting) {
     // Read the row as it is now: the panel may have matched it, or seconds heard may have grown.
     const row = getState().plays.find((p) => p.play_id === id);
@@ -56,7 +61,7 @@ async function run(d: CatchUpDeps): Promise<CatchUpResult> {
     }
     let next: PlayRow;
     try {
-      const result = await match(row.page_title, { fetchFn: d.fetchFn }, { videoSeconds: row.duration_seconds });
+      const result = await match(row.page_title, { fetchFn: d.fetchFn, cache }, { videoSeconds: row.duration_seconds });
       failuresInRow = 0;
       if (result.state === "certain") {
         // Waited for, so the catch-up never has more than one call in MusicBrainz's queue: the song on screen waits one turn at most.
