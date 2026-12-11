@@ -136,7 +136,22 @@ export interface PlayRow {
    * once, whatever happens to its song afterwards.
    */
   counted_at_opening?: string;
+  /**
+   * FR-T1.10 (Amendment of 2026-12-11): how this play began, set once when the play is first stored and never
+   * changed. Plays stored before T1.10 have none. "unknown" whenever the evidence FR-T1.10 names is not there.
+   */
+  began_how?: BeganHow;
 }
+
+/**
+ * FR-T1.10, `began_how`: the nine values, word for word. The first five mean he chose the video; the next
+ * three mean he did not; "unknown" means it cannot be shown.
+ */
+export const BEGAN_HOW = [
+  "his search", "his click on the side list", "his click in a list", "his click elsewhere", "his replay",
+  "next in a list, by the player", "autoplay, by the player", "repeated by the player", "unknown",
+] as const;
+export type BeganHow = (typeof BEGAN_HOW)[number];
 
 /** What the content script reads from the Bilibili page in front of the user (FR-T1.2). */
 export interface PageFacts {
@@ -162,6 +177,8 @@ export interface LivePage {
   duration_seconds?: number;
   /** FR-T1.9: local time this viewing first played; a play that began while recording was paused, or before an erase, is never stored. */
   began_at?: string;
+  /** FR-T1.10: how this viewing began, decided by the content script when the viewing began; the same in every message for it. */
+  began_how?: BeganHow;
 }
 
 /** D5 Keys: every line shown on the panel, with what the person did with it (T2.2–T2.6). */

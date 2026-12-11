@@ -10,8 +10,11 @@
  * play under way is frozen as soon as either changes, keeping its own seconds and its own length; what
  * the player plays next is counted apart, and becomes a play only once the page has settled on a video.
  */
-import type { LivePage } from "@sot/core/src/model";
-import { HeardClock, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld, type PageFacts } from "./page";
+import type { BeganHow, LivePage } from "@sot/core/src/model";
+import {
+  actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld,
+  videoIdOf, type ActionMark, type PageFacts,
+} from "./page";
 
 export type LiveMessage = { type: "key:page" } & LivePage;
 
@@ -25,6 +28,11 @@ let token = newToken();
 let began: string | undefined;
 /** The play's own video length, read from the player only while the page shows that video. */
 let length: number | undefined;
+
+/** FR-T1.10: how the play under way began; decided when it began, never changed. */
+let beganHow: BeganHow = "unknown";
+/** FR-T1.10: when the play under way reached its end (ms), for telling his action from the player's. */
+let endedAt: number | undefined;
 
 let media: HTMLMediaElement | null = null;
 let playing = false;
@@ -51,18 +59,43 @@ const keyOf = (f: PageFacts | null) => (f ? `${f.video_id}:${f.part_number}:${f.
 const sameVideo = (a: PageFacts | null, b: PageFacts | null) => !!a && !!b && a.video_id === b.video_id && a.part_number === b.part_number;
 const mediaLength = () => (media && Number.isFinite(media.duration) && media.duration > 0 ? Math.round(media.duration) : undefined);
 
-/** A new play: its own clock, its own token. */
-function newPlay(c = new HeardClock(), at?: string) {
+/** A new play: its own clock, its own token, and how it began (FR-T1.10). */
+function newPlay(how: BeganHow, c = new HeardClock(), at?: string) {
   clock = c;
   token = newToken();
   began = at;
+  beganHow = how;
+  endedAt = undefined;
+}
+
+// ---- T1.10: his own actions, as kinds -------------------------------------------------------------------
+
+/** His last click, tap or key press on this page: when, and only the kind of place (FR-T1.10, E-R5). */
+let lastAction: ActionMark | undefined;
+/** The page was opened on a video's address: its first play is told by how the page was opened. */
+const openedOn = videoIdOf(location.href);
+let firstPlayMade = false;
+
+const onAction = (e: Event) => {
+  // "His own action" is one the browser itself reports as made by the person: a script's click is not.
+  if (!e.isTrusted) return;
+  lastAction = { at: Date.now(), kind: actionKind(e.target, e as MouseEvent) };
+};
+for (const t of ["pointerdown", "click", "auxclick", "keydown"]) addEventListener(t, onAction, true);
+// The browser's own back and forward buttons are his action too, but nothing on the page says where he went.
+addEventListener("popstate", (e) => e.isTrusted && (lastAction = { at: Date.now(), kind: "other" }));
+
+/** How the page was opened, as the browser says: "navigate", "reload", "back_forward" or "prerender". */
+function navigationType(): string | undefined {
+  const n = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return n?.type;
 }
 
 const snapshot = (): LiveMessage => {
   // While held, the play under way is frozen: it is not playing, and nothing more is added to it.
   const live = playing && !hold;
   if (live && !began) began = localIso();
-  return { type: "key:page", facts, play_token: token, heard_seconds: Math.floor(clock.heard), playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}) };
+  return { type: "key:page", facts, play_token: token, heard_seconds: Math.floor(clock.heard), playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}), began_how: beganHow };
 };
 
 let lastSent = 0;
@@ -100,6 +133,18 @@ function holdOn(mediaChanged: boolean) {
   if (facts) report(); // the play under way says its last, with its own seconds and length, not playing
 }
 
+/** FR-T1.10: how a play begun as the page settles began. */
+function beganFor(same: boolean, next: PageFacts | null, changeAt: number): BeganHow {
+  if (!next) return "unknown";
+  if (same) return beganOnReplay({ endedAt, action: lastAction }); // the same video again after its end
+  if (!firstPlayMade && !facts && next.video_id === openedOn) {
+    firstPlayMade = true;
+    return beganOnOpen(navigationType(), document.referrer);
+  }
+  firstPlayMade = true;
+  return beganOnChange({ changeAt, endedAt, action: lastAction, nextInList: isNextInList(facts, next) });
+}
+
 /** The page has settled on what it shows: go on with the same play, or begin the next with what was counted while held. */
 function settle(next: PageFacts | null) {
   const h = hold!;
@@ -113,7 +158,7 @@ function settle(next: PageFacts | null) {
     clock.absorb(h.clock);
     began ??= h.began;
   } else {
-    newPlay(h.clock, h.began);
+    newPlay(beganFor(same, next, h.started), h.clock, h.began);
     if (!same) length = undefined;
   }
   facts = next;
@@ -171,7 +216,7 @@ const onPlay = () => {
   playing = true;
   if (hold) return; // what plays while held becomes a play when the page settles
   // FR-T1.9: playing a video again after it reached its end is a new play, with its own row.
-  if (clock.ended) newPlay();
+  if (clock.ended) newPlay(beganOnReplay({ endedAt, action: lastAction }));
   send();
 };
 const onPause = () => {
@@ -181,6 +226,7 @@ const onPause = () => {
 };
 const onEnded = () => {
   playing = false;
+  if (!hold) endedAt ??= Date.now();
   (hold ? hold.clock : clock).end();
   send();
 };

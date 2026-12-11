@@ -5,7 +5,7 @@
  */
 
 import { isRemovedVideoTitle } from "@sot/core/src/match/removed";
-import type { PageFacts } from "@sot/core/src/model";
+import type { BeganHow, PageFacts } from "@sot/core/src/model";
 export type { PageFacts };
 
 const BV = /\/video\/(BV[0-9A-Za-z]{10})/;
@@ -84,6 +84,99 @@ export const SETTLE_MS = 3000;
 /** The page's media element: a plain <video>, or Bilibili's own player element where it uses one. */
 export function mediaOf(doc: Document): HTMLMediaElement | null {
   return doc.querySelector<HTMLMediaElement>("video") ?? doc.querySelector<HTMLMediaElement>("bwp-video");
+}
+
+// ---- T1.10: how a play began (FR-T1.10, `began_how`) ------------------------------------------------------
+//
+// Only kinds are kept: never the address he came from, his search words, or the text or name of what he
+// clicked (E-R5). A value other than "unknown" is given only on the evidence FR-T1.10 names (E-R6).
+
+/** "His own action" in the seconds before a change of video: FR-T1.10 says "the seconds before"; five, from the handover. */
+export const ACTION_WINDOW_MS = 5000;
+
+/**
+ * Where on Bilibili's video page a click of his landed, as a kind. Checked on the live page on 2026-12-11:
+ * the side list is `.recommend-list-v1` (it holds "接下来播放" and the recommendations, links that change video
+ * inside the page); the list a video belongs to is `.video-pod` (its items are `.video-pod__item`, with no
+ * link); `.base-video-sections-v1`, `.video-section-list` and `.multi-page` are the older list layouts that
+ * readPage already reads. "video link": any other link to a video, or the player's own previous and next
+ * buttons. "other": any other click or key. "away": a click that opens another tab or window, which does not
+ * change the video in this page.
+ */
+export type ActionKind = "side list" | "list" | "video link" | "other" | "away";
+export interface ActionMark {
+  at: number;
+  kind: ActionKind;
+}
+
+const SIDE_LIST = ".recommend-list-v1";
+const LIST = ".video-pod, .base-video-sections-v1, .video-section-list, .multi-page";
+const PLAYER_STEP = ".bpx-player-ctrl-next, .bpx-player-ctrl-prev";
+
+/** The kind of one click, tap or key press. Nothing of the element is kept but this word. */
+export function actionKind(target: EventTarget | null, e: { type: string; button?: number; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }): ActionKind {
+  if (e.type === "keydown") return "other";
+  const el = target instanceof Element ? target : null;
+  const link = el?.closest("a");
+  const newTab = e.type === "auxclick" || (e.button ?? 0) !== 0 || !!e.ctrlKey || !!e.metaKey || !!e.shiftKey || (link?.getAttribute("target") ?? "").toLowerCase() === "_blank";
+  if (link && newTab) return "away";
+  if (!el) return "other";
+  if (el.closest(SIDE_LIST)) return "side list";
+  if (el.closest(LIST)) return "list";
+  if (el.closest(PLAYER_STEP) || /\/video\/BV/.test(link?.getAttribute("href") ?? "")) return "video link";
+  return "other";
+}
+
+/**
+ * The first play of a page that was opened on a video's address. `navigation` is the browser's own word for
+ * how the page was opened ("navigate", "reload", "back_forward", "prerender"); `referrer` is the page the link
+ * was on. Only its host is looked at, here, and nothing of it is kept. A tab the browser restores is opened as
+ * "back_forward", so it reads "unknown", as does a reload, or a page opened with no page before it (an
+ * address typed in, a bookmark, another program).
+ */
+export function beganOnOpen(navigation: string | undefined, referrer: string): BeganHow {
+  if (navigation !== "navigate" || !referrer) return "unknown";
+  let host = "";
+  try {
+    host = new URL(referrer).hostname;
+  } catch {
+    return "unknown";
+  }
+  return host === "search.bilibili.com" ? "his search" : "his click elsewhere";
+}
+
+/**
+ * The video changed inside the page (Bilibili changes video without loading a new page).
+ * - His click: a click of his on a video, at most ACTION_WINDOW_MS before the change, and, if the last video
+ *   had reached its end, after that end: a click made before the end never chose what came after it.
+ * - By the player: the last video reached its end and he did nothing at all from the end to the change.
+ * - Anything else is "unknown".
+ */
+export function beganOnChange(o: { changeAt: number; endedAt?: number; action?: ActionMark; nextInList: boolean }): BeganHow {
+  const a = o.action;
+  const sinceEnd = (x: ActionMark) => o.endedAt === undefined || x.at > o.endedAt;
+  const near = !!a && a.at <= o.changeAt + 1000 && o.changeAt - a.at <= ACTION_WINDOW_MS && sinceEnd(a);
+  if (near && a.kind === "side list") return "his click on the side list";
+  if (near && a.kind === "list") return "his click in a list";
+  if (near && a.kind === "video link") return "his click elsewhere";
+  if (o.endedAt !== undefined && (!a || a.at <= o.endedAt)) return o.nextInList ? "next in a list, by the player" : "autoplay, by the player";
+  return "unknown";
+}
+
+/** The same video started again after its end: his replay if he acted between the end and the new start, the player's loop if he did nothing. */
+export function beganOnReplay(o: { endedAt?: number; action?: ActionMark }): BeganHow {
+  if (o.endedAt === undefined) return "unknown";
+  const a = o.action;
+  if (a && a.at > o.endedAt && a.kind !== "away") return "his replay";
+  if (!a || a.at <= o.endedAt) return "repeated by the player";
+  return "unknown";
+}
+
+/** Is `next` the item after `prev` in the same list: the next part of one video, or the next item of the same named list? */
+export function isNextInList(prev: PageFacts | null, next: PageFacts | null): boolean {
+  if (!prev || !next) return false;
+  if (prev.video_id === next.video_id) return next.part_number === prev.part_number + 1;
+  return !!prev.list_title && prev.list_title === next.list_title && prev.list_position !== null && next.list_position === prev.list_position + 1;
 }
 
 /**

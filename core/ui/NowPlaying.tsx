@@ -66,6 +66,12 @@ export function viewingFor(plays: PlayRow[], play_token: string, page_title: str
   return { row, sameTitle: !!row && row.page_title === page_title };
 }
 
+/** FR-T1.10: a play already on the record keeps what it has (or has nothing); a new play takes the page's word. */
+export const beganHowFor = (again: PlayRow | undefined, live: LivePage): Pick<PlayRow, "began_how"> => {
+  const how = again ? again.began_how : live.began_how;
+  return how ? { began_how: how } : {};
+};
+
 type Status ={ kind: "reading" } | { kind: "match"; result: MatchResult | null } | { kind: "unreachable" };
 
 export function NowPlaying({ live }: { live: LivePage & { facts: PageFacts } }) {
@@ -114,7 +120,8 @@ export function NowPlaying({ live }: { live: LivePage & { facts: PageFacts } }) 
       recorded_with: again?.recorded_with ?? "panel open",
       // FR-T1.9 point 3: the opening that counted a closed play stays with it, so it is never counted again.
       ...(again?.counted_at_opening ? { counted_at_opening: again.counted_at_opening } : {}),
-      ...(live.duration_seconds ?? again?.duration_seconds ? { duration_seconds: live.duration_seconds ?? again?.duration_seconds } : {}),
+      ...(live.duration_seconds ?? again?.duration_seconds ? { duration_seconds: live.duration_seconds ?? again?.duration_seconds } : {}),      // FR-T1.10: how the play began is set when it is first stored and never changed; a row from before T1.10 gets none.
+      ...beganHowFor(again, live),
     };
     play.current = row;
     savedHeard.current = row.heard_seconds;

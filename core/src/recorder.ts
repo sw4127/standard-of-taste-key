@@ -58,6 +58,8 @@ export function rowFor(msg: LivePage, earlier: PlayRow | null, at: string): Play
     // Not matched yet: the empty rule version says the rule has not been tried on this play.
     recording_id: "", match_state: "unsure", match_rule_version: "",
     recorded_with: "panel closed", ...extra,
+    // FR-T1.10: set once, here, when the play is first stored; the branches above never change it.
+    ...(msg.began_how ? { began_how: msg.began_how } : {}),
   };
 }
 
