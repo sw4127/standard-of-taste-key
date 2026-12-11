@@ -9,6 +9,7 @@
  * is left untrusted. Titles, IDs, uploaders and lists are made up (rule 8); no one's real plays are used.
  */
 import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { IDBFactory } from "fake-indexeddb";
 import { act, createElement } from "react";
@@ -74,7 +75,10 @@ async function stagePage(start: Vid, opts: StageOpts = {}) {
   // The stand-in page never follows a link (the real page's own code decides that; the content script only watches).
   document.addEventListener("click", (e) => e.preventDefault());
   const sent: LivePage[] = [];
-  vi.stubGlobal("chrome", { runtime: { sendMessage: (m: LivePage) => (sent.push(m), Promise.resolve()), onMessage: { addListener: () => {} } } });
+  const pageListeners: ((m: unknown, s: unknown, r: (x: unknown) => void) => void)[] = [];
+  vi.stubGlobal("chrome", { runtime: { sendMessage: (m: LivePage) => (sent.push(m), Promise.resolve()), onMessage: { addListener: (l: (typeof pageListeners)[number]) => pageListeners.push(l) } } });
+  let visible = true;
+  Object.defineProperty(document, "visibilityState", { get: () => (visible ? "visible" : "hidden"), configurable: true });
   await import("../../extension/src/content");
   const click = (selector: string, trusted: boolean, init: MouseEventInit = {}) => {
     const e = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init });
@@ -109,6 +113,32 @@ async function stagePage(start: Vid, opts: StageOpts = {}) {
       document.querySelector("video")!.replaceWith(keepVideo); // the same player element stays
       s.run(1);
     },
+    /** He drags the player to another second (it keeps playing or stays paused as it was). */
+    seek: (to: number) => {
+      t = to;
+      fire("seeking");
+      fire("timeupdate");
+      fire("seeked");
+    },
+    pause: () => {
+      paused = true;
+      fire("pause");
+    },
+    mute: (on: boolean) => void (video.muted = on),
+    volume: (v: number) => void (video.volume = v),
+    /** The tab is or is not the one in view. */
+    view: (on: boolean) => void (visible = on),
+    /** Chrome mutes or unmutes the tab: the background part tells the page. */
+    tabMute: (on: boolean) => pageListeners.forEach((l) => l({ type: "key:muted", muted: on }, {}, () => {})),
+    /** The page goes away: the tab is closed or he goes to another page. */
+    leave: () => {
+      // Earlier tests' copies of the content script are still listening on this window; only this page's own plays count.
+      const mine = new Set(sent.map((m) => m.play_token));
+      const n = sent.length;
+      window.dispatchEvent(new Event("pagehide"));
+      const after = sent.splice(n);
+      sent.push(...after.filter((m) => mine.has(m.play_token)));
+    },
     load: () => {
       fire("emptied");
       fire("loadstart");
@@ -136,9 +166,11 @@ async function stagePage(start: Vid, opts: StageOpts = {}) {
       }
     },
     /** The rows D1 holds with the panel closed: every message fed to the real recorder, in order. */
-    rows: async () => {
-      paused = true;
-      fire("pause");
+    rows: async (stop = true) => {
+      if (stop) {
+        paused = true;
+        fire("pause");
+      }
       vi.useRealTimers();
       const db = await openDb(new IDBFactory());
       for (const m of sent) await recordClosed(db, m, m.began_at ?? "2026-12-11T20:00:00");
@@ -451,5 +483,339 @@ describe("the check page Bob reads (checks/t1-10-page.mjs; never shipped)", () =
     expect(old).toContain("Recorded before this build, so how it began was not kept.");
     expect(old).toContain("1 was recorded before this build.");
     expect(Object.keys(BEGAN_WORDS)).toEqual([...BEGAN_HOW]);
+  });
+});
+
+// ---- Step 2: how it ended, what he went back to, replays, sound and view ------------------------------------
+
+describe("ended_how: one test for each of the four values", () => {
+  it("played to its end, and still so after the page is then left", async () => {
+    const s = await opened("A");
+    s.run(237);
+    s.end();
+    s.run(3);
+    s.leave();
+    const rows = await s.rows(false);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ reached_end: "yes", ended_how: "played to its end" });
+  });
+  it("he moved to another video: the video changed after his own click, before its end", async () => {
+    const s = await opened("A");
+    s.his(".recommend-list-v1 a.rec");
+    s.change("C", null);
+    s.run(20);
+    const rows = await s.rows();
+    expect(rows.map((r) => r.ended_how)).toEqual(["he moved to another video", "unknown"]);
+  });
+  it("he left or closed the page: the page went away before the end", async () => {
+    const s = await opened("A");
+    s.leave();
+    const rows = await s.rows(false);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ reached_end: "no", ended_how: "he left or closed the page" });
+  });
+  it("unknown: a play still open, and a video changed with no action of his before its end", async () => {
+    const open = await opened("A");
+    expect((await open.rows()).map((r) => r.ended_how)).toEqual(["unknown"]);
+    const s = await opened("A");
+    s.change("C", null);
+    s.run(10);
+    expect((await s.rows()).map((r) => r.ended_how)).toEqual(["unknown", "unknown"]);
+  });
+  it("the player's autoplay after the end: the earlier play reads played to its end, never he moved", async () => {
+    const s = await opened("A", { list: { title: "Example Sessions", active: 1 } });
+    s.end();
+    s.run(2);
+    s.change("B", { title: "Example Sessions", active: 2 });
+    s.run(10);
+    expect((await s.rows()).map((r) => r.ended_how)).toEqual(["played to its end", "unknown"]);
+  });
+});
+
+describe("ended_how: the latest known, kept honest by the recorder", () => {
+  it("a row that reached its end reads played to its end whatever a later message says", () => {
+    const m = (over: Partial<LivePage>): LivePage => ({ facts: FACTS, play_token: "s", heard_seconds: 200, playing: false, ended: false, began_how: "his search", ...over });
+    const ended = rowFor(m({ ended: true, ended_how: "played to its end" }), null, "2026-12-11T20:00:00")!;
+    expect(rowFor(m({ ended_how: "he left or closed the page" }), ended, "2026-12-11T20:04:00")).toMatchObject({ reached_end: "yes", ended_how: "played to its end" });
+    const open = rowFor(m({ ended_how: "unknown" }), null, "2026-12-11T20:00:00")!;
+    expect(rowFor(m({ ended_how: "he left or closed the page" }), open, "2026-12-11T20:04:00")!.ended_how).toBe("he left or closed the page");
+  });
+  it("a page the browser kept and shows again (he came back to it): the play goes on, and it is no longer said to have been left", async () => {
+    const s = await opened("A");
+    s.leave();
+    const e = new Event("pageshow");
+    Object.defineProperty(e, "persisted", { value: true });
+    window.dispatchEvent(e);
+    s.run(10);
+    const rows = await s.rows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.ended_how).toBe("unknown");
+  });
+});
+
+describe("went_back: the stretches heard again inside one play", () => {
+  it("moved back from second 80 to second 40 and heard to second 60: one stretch, 40 to 60", async () => {
+    const s = await opened("A");
+    s.run(60); // the player is at second 80
+    s.seek(40);
+    s.run(20);
+    const [row] = await s.rows();
+    expect(row!.went_back).toEqual([{ start: 40, end: 60 }]);
+    expect(row!.went_back_more).toBeUndefined();
+  });
+  it("a move forward stores none", async () => {
+    const s = await opened("A");
+    s.seek(150);
+    s.run(20);
+    expect((await s.rows())[0]!.went_back).toEqual([]);
+  });
+  it("heard on past the second he moved back from: the stretch ends there (what follows is new)", async () => {
+    const s = await opened("A");
+    s.run(100); // at 120
+    s.seek(90);
+    s.run(60); // to 150
+    expect((await s.rows())[0]!.went_back).toEqual([{ start: 90, end: 120 }]);
+  });
+  it("moved back while paused, then played: still a stretch", async () => {
+    const s = await opened("A");
+    s.run(40); // at 60
+    s.pause();
+    s.seek(30);
+    s.play();
+    s.run(10);
+    expect((await s.rows())[0]!.went_back).toEqual([{ start: 30, end: 40 }]);
+  });
+  it("the player starting the video over from its last seconds (a loop with no end reported) is not a move back", async () => {
+    const s = await opened("A");
+    s.run(236); // at 256 of 257
+    s.seek(0);
+    s.run(30);
+    expect((await s.rows())[0]!.went_back).toEqual([]);
+  });
+  it("25 moves back keep 20 and set went_back_more", async () => {
+    const s = await opened("A");
+    s.run(60); // at 80
+    for (let i = 0; i < 25; i++) {
+      s.seek(70);
+      s.run(5);
+    }
+    const [row] = await s.rows();
+    expect(row!.went_back).toHaveLength(20);
+    expect(row!.went_back!.every((w) => w.start === 70 && w.end === 75)).toBe(true);
+    expect(row!.went_back_more).toBe(true);
+  });
+});
+
+describe("replay_of: a video started again after its end is a new row that names the earlier one", () => {
+  it("his replay after the end makes a new row naming the earlier play", async () => {
+    const s = await opened("A");
+    s.end();
+    s.run(3);
+    s.his(".player video");
+    s.play();
+    s.run(10);
+    const [first, again] = await s.rows();
+    expect(again).toMatchObject({ began_how: "his replay", replay_of: first!.play_id });
+    expect(first!.replay_of).toBeUndefined();
+  });
+  it("the player's own loop makes a new row with repeated by the player, naming the earlier; a third pass names the second", async () => {
+    const s = await opened("A");
+    s.end();
+    s.play();
+    s.run(10);
+    s.end();
+    s.play();
+    s.run(10);
+    const rows = await s.rows();
+    expect(rows.map((r) => r.began_how)).toEqual(["unknown", "repeated by the player", "repeated by the player"]);
+    expect(rows[1]!.replay_of).toBe(rows[0]!.play_id);
+    expect(rows[2]!.replay_of).toBe(rows[1]!.play_id);
+  });
+});
+
+describe("replay_of names only a play on the record", () => {
+  it("a replay whose earlier play was never stored (begun while paused, say) names none; one whose earlier play is stored names it", async () => {
+    const db = await openDb(new IDBFactory());
+    const m = (token: string, replay_of?: string): LivePage => ({ facts: FACTS, play_token: token, heard_seconds: 5, playing: true, ended: false, began_how: "repeated by the player", ...(replay_of ? { replay_of } : {}) });
+    await recordClosed(db, m("r2", "play-never"));
+    await recordClosed(db, { ...m("r3"), began_how: "his search" });
+    await recordClosed(db, m("r4", "play-r3"));
+    const by = Object.fromEntries((await loadPlays(db)).map((p) => [p.play_id, p.replay_of]));
+    expect(by).toEqual({ "play-r2": undefined, "play-r3": undefined, "play-r4": "play-r3" });
+  });
+});
+
+describe("sounding_seconds and in_view_seconds", () => {
+  const near = (a: number | undefined, b: number) => expect(Math.abs((a ?? -99) - b)).toBeLessThanOrEqual(1);
+  it("a play muted for half its heard time stores half; volume zero and a muted tab count as not sounding", async () => {
+    for (const quiet of ["mute", "volume", "tab"] as const) {
+      const s = await stagePage("A");
+      s.load();
+      s.play();
+      s.run(20);
+      if (quiet === "mute") s.mute(true);
+      else if (quiet === "volume") s.volume(0);
+      else s.tabMute(true);
+      s.run(20);
+      const [row] = await s.rows();
+      near(row!.heard_seconds, 40);
+      near(row!.sounding_seconds, 20);
+      near(row!.in_view_seconds, 40);
+    }
+  });
+  it("a tab out of view adds no in-view seconds", async () => {
+    const s = await stagePage("A");
+    s.load();
+    s.play();
+    s.run(10);
+    s.view(false);
+    s.run(30);
+    s.view(true);
+    s.run(10);
+    const [row] = await s.rows();
+    near(row!.heard_seconds, 50);
+    near(row!.in_view_seconds, 20);
+    near(row!.sounding_seconds, 50);
+  });
+  it("neither is ever larger than heard_seconds, on any row, however the messages are mixed", async () => {
+    const s = await opened("A");
+    s.view(false);
+    s.mute(true);
+    s.seek(5);
+    s.run(30);
+    s.mute(false);
+    s.end();
+    s.play();
+    s.run(7);
+    for (const r of await s.rows()) {
+      expect(r.sounding_seconds!).toBeLessThanOrEqual(r.heard_seconds);
+      expect(r.in_view_seconds!).toBeLessThanOrEqual(r.heard_seconds);
+    }
+    const big: LivePage = { facts: FACTS, play_token: "x", heard_seconds: 10, playing: true, ended: false, began_how: "unknown", sounding_seconds: 99, in_view_seconds: 99 };
+    expect(rowFor(big, null, "2026-12-11T20:00:00")).toMatchObject({ sounding_seconds: 10, in_view_seconds: 10 });
+  });
+  it("the background part tells the page its tab's mute: once on the first report, and again when it changes; no new permission", async () => {
+    vi.resetModules();
+    vi.unstubAllGlobals();
+    const told: unknown[] = [];
+    const runtimeListeners: ((m: unknown, s: unknown) => void)[] = [];
+    let updated: (id: number, info: { mutedInfo?: { muted: boolean }; status?: string }, tab?: { mutedInfo?: { muted: boolean } }) => void = () => {};
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    vi.stubGlobal("chrome", {
+      sidePanel: { setPanelBehavior: () => Promise.resolve() },
+      runtime: { onInstalled: { addListener: () => {} }, onStartup: { addListener: () => {} }, onMessage: { addListener: (l: (typeof runtimeListeners)[number]) => runtimeListeners.push(l) }, getContexts: async () => [] },
+      tabs: { sendMessage: (id: number, m: unknown) => (told.push([id, m]), Promise.resolve()), onUpdated: { addListener: (l: typeof updated) => (updated = l) }, onRemoved: { addListener: () => {} } },
+    });
+    await import("../../extension/src/background");
+    const page = { type: "key:page", facts: null, play_token: "t", heard_seconds: 0, playing: false, ended: false };
+    for (let i = 0; i < 3; i++) runtimeListeners.forEach((l) => l(page, { tab: { id: 7, windowId: 1, mutedInfo: { muted: true } } }));
+    updated(7, { mutedInfo: { muted: false } });
+    updated(7, { status: "loading" });
+    runtimeListeners.forEach((l) => l(page, { tab: { id: 7, windowId: 1, mutedInfo: { muted: false } } }));
+    updated(8, { status: "loading" });
+    updated(8, { status: "complete" }, { mutedInfo: { muted: true } }); // told as soon as the page has loaded
+    expect(told).toEqual([[7, { type: "key:muted", muted: true }], [7, { type: "key:muted", muted: false }], [7, { type: "key:muted", muted: false }], [8, { type: "key:muted", muted: true }]]);
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "../../extension/public/manifest.json"), "utf8"));
+    expect(manifest.permissions).toEqual(["sidePanel"]);
+    expect(manifest.host_permissions).toEqual(["https://musicbrainz.org/*", "https://acousticbrainz.org/*", "https://www.wikidata.org/*"]);
+  });
+});
+
+describe("every new field: rows from before, both paths, export, erase, and nothing new on any screen", () => {
+  it("a row from before this build stays exactly as it was when a message with every new field arrives for it", async () => {
+    const db = await openDb(new IDBFactory());
+    const old: PlayRow = {
+      play_id: "play-old2", source: "live page", ...FACTS, started_at: "2026-11-15T18:00:00", heard_seconds: 30, reached_end: "no",
+      recording_id: "", match_state: "unsure", match_rule_version: "", recorded_with: "panel closed",
+    };
+    await putPlay(db, old);
+    await recordClosed(db, {
+      facts: FACTS, play_token: "old2", heard_seconds: 40, playing: false, ended: false, began_how: "his search", ended_how: "he left or closed the page",
+      went_back: [{ start: 1, end: 9 }], went_back_more: true, replay_of: "play-x", sounding_seconds: 20, in_view_seconds: 20,
+    });
+    expect((await loadPlays(db))[0]).toEqual({ ...old, heard_seconds: 40 });
+  });
+  it("the open panel and the closed panel store the same values of every new field for the same messages", async () => {
+    const s = await opened("A", { referrer: "https://www.bilibili.com/" });
+    s.mute(true);
+    s.view(false);
+    s.run(10);
+    s.seek(15);
+    s.run(10);
+    s.his(".recommend-list-v1 a.rec");
+    s.change("C", null);
+    s.run(20);
+    s.end();
+    s.play();
+    s.run(5);
+    s.leave();
+    const pick = (r: PlayRow) => [r.play_id, r.began_how, r.ended_how, JSON.stringify(r.went_back), r.went_back_more, r.replay_of, r.sounding_seconds, r.in_view_seconds, r.heard_seconds];
+    const closed = (await s.rows(false)).map(pick);
+    expect(closed.map((c) => [c[1], c[2]])).toEqual([["his click elsewhere", "he moved to another video"], ["his click on the side list", "played to its end"], ["repeated by the player", "he left or closed the page"]]);
+    vi.resetModules();
+    vi.unstubAllGlobals();
+    const factory = new IDBFactory();
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ count: 0, recordings: [] }), { status: 200, headers: { "content-type": "application/json" } })));
+    const { hydrate } = await import("../ui/store");
+    const { NowPlaying } = await import("../ui/NowPlaying");
+    await hydrate();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    for (const m of s.sent) if (m.facts) await act(async () => root.render(createElement(NowPlaying, { live: { ...m, facts: m.facts! } })));
+    await act(async () => new Promise((r) => setTimeout(r, 300)));
+    act(() => root.unmount());
+    host.remove();
+    const open = (await loadPlays(await openDb(factory))).map(pick);
+    expect(open.sort()).toEqual(closed.sort());
+  });
+  it("the export carries each new field; erase leaves no play", async () => {
+    const db = await openDb(new IDBFactory());
+    await recordClosed(db, { facts: FACTS, play_token: "e1", heard_seconds: 5, playing: false, ended: true, began_how: "his search" });
+    await recordClosed(db, {
+      facts: FACTS, play_token: "e2", heard_seconds: 50, playing: false, ended: false, began_how: "his replay", ended_how: "he left or closed the page",
+      went_back: [{ start: 10, end: 20 }], went_back_more: true, replay_of: "play-e1", sounding_seconds: 30, in_view_seconds: 40,
+    });
+    const ex = exportRecord({ snapshot: { recordings: {}, facts: {}, choices: [], settings: null, events: [], people: [], songs: [], words: [] } as never, plays: await loadPlays(db), keys: [], nexts: [], histories: {} }, false, "x");
+    expect(JSON.parse(JSON.stringify(ex)).D1_plays.find((p: PlayRow) => p.play_id === "play-e2")).toMatchObject({
+      began_how: "his replay", ended_how: "he left or closed the page", went_back: [{ start: 10, end: 20 }], went_back_more: true, replay_of: "play-e1", sounding_seconds: 30, in_view_seconds: 40,
+    });
+    await eraseAll(db, "2026-12-11T21:00:00");
+    expect(await loadPlays(db)).toEqual([]);
+  });
+  it("the text of every panel screen, the website's pages and the extension's page is the same as before this build", () => {
+    // Every quoted string and every piece of JSX text in each screen file, here and at fr-core-1-v7-3's last commit (de12fb5).
+    const words = (src: string) => new Set([...src.matchAll(/"([^"\n]*)"|`([^`]*)`|>([^<>{}\n]+)</g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").trim()).filter(Boolean));
+    const root = join(import.meta.dirname, "../..");
+    const files = execSync("git ls-files core/ui extension/src extension/sidepanel.html extension/public web/app web/src", { cwd: root, encoding: "utf8" })
+      .split("\n").filter((f) => /\.(tsx|html|json|css)$/.test(f) && !f.includes(".test."));
+    expect(files.length).toBeGreaterThan(10);
+    for (const f of files) {
+      const before = execSync(`git show de12fb5:${f}`, { cwd: root, encoding: "utf8" });
+      expect([...words(readFileSync(join(root, f), "utf8"))].sort(), f).toEqual([...words(before)].sort());
+    }
+    // The content script draws nothing on any Bilibili page.
+    const content = readFileSync(join(root, "extension/src/content.ts"), "utf8") + readFileSync(join(root, "extension/src/page.ts"), "utf8");
+    for (const drawn of ["createElement", "appendChild", "innerHTML", "insertAdjacent", ".style", "attachShadow"]) expect(content).not.toContain(drawn);
+  });
+});
+
+describe("the check page's new columns (Step 2)", () => {
+  it("says how each play ended, what was gone back to in minutes and seconds, and seconds heard, with sound on and in view", async () => {
+    const { renderCheckPage, ENDED_WORDS } = await import("../../checks/t1-10-page.mjs");
+    const base = { source: "live page", ...FACTS, reached_end: "no", recording_id: "", match_state: "unsure", match_rule_version: "" };
+    const html: string = renderCheckPage({ D1_plays: [
+      { ...base, play_id: "a", page_title: "Example A", started_at: "2026-12-11T20:00:00", heard_seconds: 120, began_how: "his search", ended_how: "he left or closed the page", went_back: [{ start: 40, end: 60 }, { start: 75, end: 130 }], went_back_more: true, sounding_seconds: 60, in_view_seconds: 90 },
+      { ...base, play_id: "b", page_title: "Example B", started_at: "2026-12-11T19:00:00", heard_seconds: 30, began_how: "autoplay, by the player", ended_how: "played to its end", went_back: [], sounding_seconds: 30, in_view_seconds: 0 },
+      { ...base, play_id: "c", page_title: "Example C", started_at: "2026-11-15T19:00:00", heard_seconds: 12 },
+    ] });
+    expect(html).toContain("You left or closed the page before its end.");
+    expect(html).toContain("0:40 to 1:00; 1:15 to 2:10; and more than 20 in all.");
+    expect(html).toContain("120 heard, 60 with sound on, 90 in view.");
+    expect(html).toContain("It played to its end.");
+    expect(html).toContain("Nothing.");
+    expect(html).toContain("<td>12 heard.</td>"); // a play from before this build: nothing claimed about it
+    expect(Object.keys(ENDED_WORDS)).toEqual(["played to its end", "he moved to another video", "he left or closed the page", "unknown"]);
   });
 });

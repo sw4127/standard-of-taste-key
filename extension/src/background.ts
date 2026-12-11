@@ -43,3 +43,23 @@ chrome.runtime.onMessage.addListener((msg: LiveMessage, sender) => {
     })
     .catch(() => undefined);
 });
+
+// T1.10 (FR-T1.10, sounding seconds): the page cannot see whether Chrome has muted its tab; this part can, on
+// the tab itself, with no extra permission. It tells the page once when the page first reports, and again
+// whenever the tab's mute changes. Nothing is stored here and nothing leaves the browser.
+const toldMute = new Map<number, boolean>();
+function tellMute(tabId: number, muted: boolean) {
+  if (toldMute.get(tabId) === muted) return;
+  toldMute.set(tabId, muted);
+  chrome.tabs?.sendMessage?.(tabId, { type: "key:muted", muted })?.catch(() => toldMute.delete(tabId));
+}
+chrome.runtime.onMessage.addListener((msg: LiveMessage, sender) => {
+  if (msg?.type === "key:page" && sender.tab?.id !== undefined) tellMute(sender.tab.id, !!sender.tab.mutedInfo?.muted);
+});
+chrome.tabs?.onUpdated?.addListener((tabId, info, tab) => {
+  if (info.status === "loading") toldMute.delete(tabId); // a new page in the tab has not been told
+  if (info.mutedInfo) tellMute(tabId, info.mutedInfo.muted);
+  // Told as soon as the page has loaded, before its first report (a page not yet listening is told again then).
+  else if (info.status === "complete") tellMute(tabId, !!tab?.mutedInfo?.muted);
+});
+chrome.tabs?.onRemoved?.addListener((tabId) => toldMute.delete(tabId));

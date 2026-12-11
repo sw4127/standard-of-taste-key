@@ -10,11 +10,11 @@ import { useEffect, useRef, useState } from "react";
 import { normalise } from "../src/match/studio";
 import { fixFor, fixTyped, type FixList as FixListData, type FixRow } from "../src/match/fix";
 import { lastChecks, matchTitle, RULE_VERSION, silenceLine, type Candidate, type MatchResult } from "../src/match/v7";
-import type { LivePage, PageFacts, PlayRow, SongFacts } from "../src/model";
+import type { BeganHow, LivePage, PageFacts, PlayRow, SongFacts } from "../src/model";
 import type { FetchFn } from "../src/sources/http";
 import { recordingPage } from "../src/sources/musicbrainz";
 import { recordingFacts } from "../src/sources/recording";
-import { lookupFailed, needsRule } from "../src/recorder";
+import { lookupFailed, needsRule, t110Fields } from "../src/recorder";
 import { edgeClass, edgeStyle } from "./KeyChip";
 import { SongWords } from "./SongWords";
 import { actions, getState, hydrate, isUnstored, useStore } from "./store";
@@ -67,7 +67,7 @@ export function viewingFor(plays: PlayRow[], play_token: string, page_title: str
 }
 
 /** FR-T1.10: a play already on the record keeps what it has (or has nothing); a new play takes the page's word. */
-export const beganHowFor = (again: PlayRow | undefined, live: LivePage): Pick<PlayRow, "began_how"> => {
+export const beganHowFor = (again: PlayRow | undefined, live: LivePage): { began_how?: BeganHow } => {
   const how = again ? again.began_how : live.began_how;
   return how ? { began_how: how } : {};
 };
@@ -123,6 +123,10 @@ export function NowPlaying({ live }: { live: LivePage & { facts: PageFacts } }) 
       ...(live.duration_seconds ?? again?.duration_seconds ? { duration_seconds: live.duration_seconds ?? again?.duration_seconds } : {}),      // FR-T1.10: how the play began is set when it is first stored and never changed; a row from before T1.10 gets none.
       ...beganHowFor(again, live),
     };
+    // FR-T1.10: the rest of the new fields, merged as the closed panel merges them (core/src/recorder.ts).
+    // A replay names the play it repeats only if that play is on the record.
+    const named = live.replay_of && !st.plays.some((p) => p.play_id === live.replay_of) ? { ...live, replay_of: undefined } : live;
+    Object.assign(row, t110Fields(named, again ?? null, row.heard_seconds, row.reached_end));
     play.current = row;
     savedHeard.current = row.heard_seconds;
     // Saved first, so the store's rule (FR-T1.9: not while paused) decides before anything about it is logged.
@@ -185,12 +189,15 @@ export function NowPlaying({ live }: { live: LivePage & { facts: PageFacts } }) 
     if (!row) return;
     const ended = live.ended ? "yes" : row.reached_end;
     const first = savedHeard.current < 1 && live.heard_seconds >= 1;
-    if (first || live.heard_seconds - savedHeard.current >= 5 || !live.playing || ended !== row.reached_end) {
+    // FR-T1.10: how it ended and what he went back to are kept as soon as they change.
+    const t10Changed = (live.ended_how !== undefined && live.ended_how !== row.ended_how && row.reached_end !== "yes") || (live.went_back?.length ?? 0) > (row.went_back?.length ?? 0);
+    if (first || live.heard_seconds - savedHeard.current >= 5 || !live.playing || ended !== row.reached_end || t10Changed) {
       savedHeard.current = live.heard_seconds;
-      play.current = { ...row, heard_seconds: Math.max(row.heard_seconds, live.heard_seconds), reached_end: ended };
+      const heard = Math.max(row.heard_seconds, live.heard_seconds);
+      play.current = { ...row, heard_seconds: heard, reached_end: ended, ...t110Fields(live, row, heard, ended) };
       void actions.savePlay(play.current);
     }
-  }, [live.heard_seconds, live.playing, live.ended]);
+  }, [live.heard_seconds, live.playing, live.ended, live.ended_how, live.went_back?.length]);
 
   const row = st.plays.find((p) => p.play_id === play.current?.play_id) ?? play.current;
   const pick = (c: Candidate | "not a song") => {

@@ -179,37 +179,117 @@ export function isNextInList(prev: PageFacts | null, next: PageFacts | null): bo
   return !!prev.list_title && prev.list_title === next.list_title && prev.list_position !== null && next.list_position === prev.list_position + 1;
 }
 
+/** FR-T1.10: at most this many stretches gone back to are kept per play; `went_back_more` says there were more. */
+export const WENT_BACK_MAX = 20;
+/** A move of the player backwards by more than this many seconds is a move back; less is the player's own jitter. */
+export const BACK_MIN_S = 1;
+
+/** One stretch heard again after a move back: the second it starts and the second it ends (FR-T1.10). */
+export interface Stretch {
+  start: number;
+  end: number;
+}
+
+/** What is true at one moment of play: could he hear it (FR-T1.10 sounding), was the tab the one in view. */
+export interface Moment {
+  sounding: boolean;
+  inView: boolean;
+  /** The video's length, when the player knows it: a jump from its last seconds to its first is the player starting over, not a move back. */
+  duration?: number;
+}
+
 /**
  * Seconds heard: play time only. Pauses, seeks and buffering add nothing; a jump forward is not
  * counted as heard.
+ *
+ * T1.10: each second counted as heard is also counted as sounding and as in view when it was, so neither
+ * can exceed seconds heard; a move backwards opens a stretch heard again, from where he landed to where
+ * he stopped hearing it, never past the second he moved back from (what follows is new, not heard again).
  */
 export class HeardClock {
   private last: number | null = null;
+  /** The last position seen, playing or not: a move back while paused is still a move back. */
+  private pos: number | null = null;
+  /** The stretch being heard again, and the second he moved back from. */
+  private open: { start: number; end: number; from: number } | null = null;
   heard = 0;
+  sounding = 0;
+  inView = 0;
   ended = false;
-  /** Call on every timeupdate while the media plays. */
-  tick(currentTime: number, playing: boolean) {
+  wentBack: Stretch[] = [];
+  wentBackMore = false;
+  /** Call on every timeupdate. */
+  tick(currentTime: number, playing: boolean, moment: Moment = { sounding: true, inView: true }) {
+    const restart = !!moment.duration && this.pos !== null && this.pos >= moment.duration - 2 && currentTime < 2;
+    if (this.pos !== null && currentTime < this.pos - BACK_MIN_S && !restart) this.moveBack(this.pos, currentTime);
+    else if (this.pos !== null && currentTime > this.pos + 2) this.close(); // a jump forward ends a stretch
+    this.pos = currentTime;
     if (!playing) {
       this.last = null;
       return;
     }
     if (this.last !== null) {
       const d = currentTime - this.last;
-      if (d > 0 && d < 2) this.heard += d; // a seek jumps more than 2 s, or backwards
+      if (d > 0 && d < 2) {
+        // a seek jumps more than 2 s, or backwards
+        this.heard += d;
+        if (moment.sounding) this.sounding += d;
+        if (moment.inView) this.inView += d;
+        if (this.open) {
+          this.open.end = Math.min(currentTime, this.open.from); // never past the second he moved back from
+        }
+      }
     }
     this.last = currentTime;
+  }
+  private moveBack(from: number, to: number) {
+    this.close();
+    // A second move back inside a stretch keeps the furthest point heard before as its limit.
+    this.open = { start: to, end: to, from };
+    this.last = null;
+  }
+  private close() {
+    const o = this.open;
+    this.open = null;
+    if (!o || o.end - o.start < 1) return; // nothing heard again
+    if (this.wentBack.length >= WENT_BACK_MAX) {
+      this.wentBackMore = true;
+      return;
+    }
+    this.wentBack.push({ start: Math.floor(o.start), end: Math.round(o.end) });
+  }
+  /** The stretches as they stand, the one being heard included. */
+  stretches(): { went_back: Stretch[]; more: boolean } {
+    const list = [...this.wentBack];
+    let more = this.wentBackMore;
+    const o = this.open;
+    if (o && o.end - o.start >= 1) {
+      if (list.length < WENT_BACK_MAX) list.push({ start: Math.floor(o.start), end: Math.round(o.end) });
+      else more = true;
+    }
+    return { went_back: list, more };
   }
   pause() {
     this.last = null;
   }
   end() {
+    this.close();
     this.ended = true;
     this.last = null;
   }
   /** T1.9 defect fix: seconds counted apart while the page was changing video turn out to be this play's own. */
   absorb(other: HeardClock) {
     this.heard += other.heard;
+    this.sounding += other.sounding;
+    this.inView += other.inView;
     this.ended ||= other.ended;
     this.last = other.last;
+    this.pos = other.pos ?? this.pos;
+    for (const st of other.wentBack) {
+      if (this.wentBack.length < WENT_BACK_MAX) this.wentBack.push(st);
+      else this.wentBackMore = true;
+    }
+    this.wentBackMore ||= other.wentBackMore;
+    if (other.open) this.open = other.open;
   }
 }

@@ -10,7 +10,7 @@
  * play under way is frozen as soon as either changes, keeping its own seconds and its own length; what
  * the player plays next is counted apart, and becomes a play only once the page has settled on a video.
  */
-import type { BeganHow, LivePage } from "@sot/core/src/model";
+import type { BeganHow, EndedHow, LivePage } from "@sot/core/src/model";
 import {
   actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld,
   videoIdOf, type ActionMark, type PageFacts,
@@ -33,6 +33,12 @@ let length: number | undefined;
 let beganHow: BeganHow = "unknown";
 /** FR-T1.10: when the play under way reached its end (ms), for telling his action from the player's. */
 let endedAt: number | undefined;
+/** FR-T1.10: how the play under way ended, the latest known; "unknown" while it is open. */
+let endedHow: EndedHow = "unknown";
+/** FR-T1.10: for a play that repeats the one before it after its end, that play's ID. */
+let replayOf: string | undefined;
+/** FR-T1.10: whether Chrome has muted this tab, as the background part tells it (undefined: not known). */
+let tabMuted: boolean | undefined;
 
 let media: HTMLMediaElement | null = null;
 let playing = false;
@@ -61,11 +67,15 @@ const mediaLength = () => (media && Number.isFinite(media.duration) && media.dur
 
 /** A new play: its own clock, its own token, and how it began (FR-T1.10). */
 function newPlay(how: BeganHow, c = new HeardClock(), at?: string) {
+  const before = token;
   clock = c;
   token = newToken();
   began = at;
   beganHow = how;
   endedAt = undefined;
+  endedHow = "unknown";
+  // FR-T1.10: a replay or the player's loop names the play it repeats.
+  replayOf = how === "his replay" || how === "repeated by the player" ? `play-${before}` : undefined;
 }
 
 // ---- T1.10: his own actions, as kinds -------------------------------------------------------------------
@@ -95,7 +105,15 @@ const snapshot = (): LiveMessage => {
   // While held, the play under way is frozen: it is not playing, and nothing more is added to it.
   const live = playing && !hold;
   if (live && !began) began = localIso();
-  return { type: "key:page", facts, play_token: token, heard_seconds: Math.floor(clock.heard), playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}), began_how: beganHow };
+  const heard = Math.floor(clock.heard);
+  const { went_back, more } = clock.stretches();
+  return {
+    type: "key:page", facts, play_token: token, heard_seconds: heard, playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}),
+    // FR-T1.10
+    began_how: beganHow, ended_how: clock.ended ? "played to its end" : endedHow, went_back, ...(more ? { went_back_more: true as const } : {}),
+    ...(replayOf ? { replay_of: replayOf } : {}),
+    sounding_seconds: Math.min(heard, Math.floor(clock.sounding)), in_view_seconds: Math.min(heard, Math.floor(clock.inView)),
+  };
 };
 
 let lastSent = 0;
@@ -158,7 +176,15 @@ function settle(next: PageFacts | null) {
     clock.absorb(h.clock);
     began ??= h.began;
   } else {
-    newPlay(beganFor(same, next, h.started), h.clock, h.began);
+    const how = beganFor(same, next, h.started);
+    // FR-T1.10: the video changed after his own action, before its end: the play under way says so, once more.
+    if (facts && !same && !clock.ended && how.startsWith("his click")) {
+      endedHow = "he moved to another video";
+      hold = h; // still frozen while it says so: not playing
+      report();
+      hold = null;
+    }
+    newPlay(how, h.clock, h.began);
     if (!same) length = undefined;
   }
   facts = next;
@@ -200,6 +226,13 @@ function check() {
 
 // ---- The media's events -------------------------------------------------------------------------------
 
+/** FR-T1.10: the player not muted, its volume above zero, and, where the extension can see it, the tab not muted. */
+const moment = () => ({
+  sounding: !!media && !media.muted && media.volume > 0 && tabMuted !== true,
+  inView: document.visibilityState === "visible",
+  duration: media && Number.isFinite(media.duration) ? media.duration : undefined,
+});
+
 /**
  * The media's own time events, which keep firing in a tab that is not in front, where Chrome slows the
  * one-second timer below to about once a minute. So a video playing in a hidden tab still reports every
@@ -208,7 +241,7 @@ function check() {
 const onTime = () => {
   if (!media) return;
   if (hold || location.href !== lastUrl) check();
-  (hold ? hold.clock : clock).tick(media.currentTime, !media.paused);
+  (hold ? hold.clock : clock).tick(media.currentTime, !media.paused, moment());
   if (hold && !media.paused) hold.began ??= localIso();
   if (!hold && facts && !media.paused && Date.now() - lastSent >= REPORT_EVERY_MS) send();
 };
@@ -262,12 +295,24 @@ function bind(m: HTMLMediaElement | null) {
   if (replaced) holdOn(true); // Bilibili put a new player element in the page
 }
 
-chrome.runtime.onMessage.addListener((msg: { type?: string }, _sender, reply) => {
+chrome.runtime.onMessage.addListener((msg: { type?: string; muted?: boolean }, _sender, reply) => {
   if (msg?.type === "key:hello") reply(snapshot());
+  // FR-T1.10: the background part sees this tab's mute, which the page cannot, and says when it changes.
+  if (msg?.type === "key:muted") tabMuted = !!msg.muted;
 });
+
 
 setInterval(check, 1000);
 // The last seconds heard before the tab closes or leaves the page. A video still held when the tab closes
 // is let go: its page has not settled, so its title is not known for sure.
-addEventListener("pagehide", () => facts && report());
+addEventListener("pagehide", () => {
+  if (!facts) return;
+  // FR-T1.10: the page went away before the end. A play still held has already said its last.
+  if (!hold && !clock.ended) endedHow = "he left or closed the page";
+  report();
+});
+// A page kept by the browser and shown again (back to it): the play goes on, so how it ended is not known yet.
+addEventListener("pageshow", (e) => {
+  if ((e as PageTransitionEvent).persisted && !clock.ended) endedHow = "unknown";
+});
 check();

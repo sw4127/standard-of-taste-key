@@ -10,7 +10,7 @@
  */
 import { localIso } from "./localtime";
 import type { LivePage, PageFacts, PlayRow } from "./model";
-import { loadSettings, updatePlay, updatePlays, type Settings } from "./storage";
+import { getPlay, loadSettings, updatePlay, updatePlays, type Settings } from "./storage";
 
 export { localIso };
 
@@ -33,6 +33,28 @@ const pageFields = (f: PageFacts) => ({
 });
 
 /**
+ * FR-T1.10: the new fields of a play, from one message and the row already stored. Never given to a row
+ * stored before T1.10 (it has no began_how): that row stays exactly as it was. How it began and which play
+ * it repeats are kept from when the row was first stored; seconds only grow and never pass seconds heard;
+ * how it ended is the latest known, except that a play that reached its end has "played to its end".
+ */
+export function t110Fields(msg: LivePage, earlier: PlayRow | null, heard: number, reached_end: PlayRow["reached_end"]): Partial<PlayRow> {
+  if (earlier ? earlier.began_how === undefined : msg.began_how === undefined) return {};
+  const most = (a: number | undefined, b: number | undefined) => Math.min(heard, Math.max(a ?? 0, b ?? 0));
+  const back = (msg.went_back?.length ?? 0) >= (earlier?.went_back?.length ?? 0) ? msg.went_back : earlier?.went_back;
+  const ended_how = reached_end === "yes" ? "played to its end" : (msg.ended_how ?? earlier?.ended_how ?? "unknown");
+  const replay_of = earlier ? earlier.replay_of : msg.replay_of;
+  return {
+    ended_how,
+    went_back: back ?? [],
+    ...(msg.went_back_more || earlier?.went_back_more ? { went_back_more: true as const } : {}),
+    ...(replay_of ? { replay_of } : {}),
+    sounding_seconds: most(earlier?.sounding_seconds, msg.sounding_seconds),
+    in_view_seconds: most(earlier?.in_view_seconds, msg.in_view_seconds),
+  };
+}
+
+/**
  * The row to store for one message, or null when there is nothing to store: a page that is not a
  * video page, or a video not yet heard for a second (T1.9 defect fix: a row is never begun at 0 seconds,
  * so a video that never played leaves none). An earlier row for the same play is added to, never
@@ -49,9 +71,10 @@ export function rowFor(msg: LivePage, earlier: PlayRow | null, at: string): Play
   // The first length read for a play is its own; a later different one would be the next video's.
   const length = earlier?.duration_seconds ?? msg.duration_seconds;
   const extra = length ? { duration_seconds: length } : {};
-  if (earlier && earlier.match_rule_version) return { ...earlier, ...extra, heard_seconds: heard, reached_end };
+  const t10 = t110Fields(msg, earlier, heard, reached_end);
+  if (earlier && earlier.match_rule_version) return { ...earlier, ...extra, heard_seconds: heard, reached_end, ...t10 };
   // Not matched yet: the page's latest facts are taken, since Bilibili can redraw a title late.
-  if (earlier) return { ...earlier, ...pageFields(f), ...extra, heard_seconds: heard, reached_end };
+  if (earlier) return { ...earlier, ...pageFields(f), ...extra, heard_seconds: heard, reached_end, ...t10 };
   return {
     play_id: playIdOf(msg.play_token), source: "live page", ...pageFields(f),
     started_at: msg.began_at ?? at, heard_seconds: heard, reached_end,
@@ -60,8 +83,12 @@ export function rowFor(msg: LivePage, earlier: PlayRow | null, at: string): Play
     recorded_with: "panel closed", ...extra,
     // FR-T1.10: set once, here, when the play is first stored; the branches above never change it.
     ...(msg.began_how ? { began_how: msg.began_how } : {}),
+    ...t10,
   };
 }
+
+/** FR-T1.10: is another play (the one a replay repeats) on the record? A read of that play only, never of the play being stored. */
+const onRecord = async (db: IDBDatabase, play_id: string) => !!(await getPlay(db, play_id));
 
 /**
  * Store one message's play while the panel is closed. Returns the row stored, or null. The row is read
@@ -72,9 +99,11 @@ export async function recordClosed(db: IDBDatabase, msg: LivePage, at: string = 
   if (!msg.facts) return null;
   const settings = await loadSettings(db);
   if (settings?.recording_paused) return null;
+  // FR-T1.10: a replay names the play it repeats only if that play is on the record (one begun while paused is not).
+  const named = msg.replay_of && !(await onRecord(db, msg.replay_of)) ? { ...msg, replay_of: undefined } : msg;
   let kept: PlayRow | null = null;
   await updatePlay(db, playIdOf(msg.play_token), (earlier) => {
-    const row = rowFor(msg, earlier, at);
+    const row = rowFor(named, earlier, at);
     // A play already on the record is added to (paused was refused above); a new one must pass the whole rule.
     if (!row || (!earlier && !mayStore(row.started_at, settings))) return null;
     kept = row;

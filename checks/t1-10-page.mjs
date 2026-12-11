@@ -24,6 +24,30 @@ export const BEGAN_WORDS = {
 };
 const BEFORE = "Recorded before this build, so how it began was not kept.";
 
+/** FR-T1.10's four values of `ended_how`, in plain words. */
+export const ENDED_WORDS = {
+  "played to its end": "It played to its end.",
+  "he moved to another video": "You moved to another video before its end.",
+  "he left or closed the page": "You left or closed the page before its end.",
+  unknown: "Not known: still playing, or it stopped another way.",
+};
+
+/** Seconds of the video as minutes and seconds: 75 is 1:15. */
+const mmss = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`;
+/** What he went back to, in plain words. */
+function wentBackWords(p) {
+  if (p.began_how === undefined) return "";
+  const list = p.went_back ?? [];
+  if (!list.length) return "Nothing.";
+  const parts = list.map((w) => `${mmss(w.start)} to ${mmss(w.end)}`).join("; ");
+  return `${parts}${p.went_back_more ? "; and more than 20 in all" : ""}.`;
+}
+/** Seconds heard, sounding and in view, in one line. */
+function secondsWords(p) {
+  if (p.began_how === undefined) return `${p.heard_seconds} heard.`;
+  return `${p.heard_seconds} heard, ${p.sounding_seconds ?? "?"} with sound on, ${p.in_view_seconds ?? "?"} in view.`;
+}
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const when = (iso) => (iso ? iso.replace("T", " ").slice(0, 16) : "");
 
@@ -37,7 +61,8 @@ export function renderCheckPage(exported, shown = 20) {
     .map((p) => {
       const how = p.began_how === undefined ? BEFORE : (BEGAN_WORDS[p.began_how] ?? `Stored as "${p.began_how}", which is not one of the nine values.`);
       const chose = p.began_how === undefined || p.began_how === "unknown" ? "" : Object.keys(BEGAN_WORDS).indexOf(p.began_how) < 5 ? "you" : "player";
-      return `<tr><td class="t">${esc(when(p.started_at))}</td><td>${esc(p.page_title)}</td><td class="${chose}">${esc(how)}</td><td class="n">${esc(p.heard_seconds)}</td></tr>`;
+      const ended = p.began_how === undefined ? "" : (ENDED_WORDS[p.ended_how] ?? (p.ended_how === undefined ? "" : `Stored as "${p.ended_how}", which is not one of the four values.`));
+      return `<tr><td class="t">${esc(when(p.started_at))}</td><td>${esc(p.page_title)}</td><td class="${chose}">${esc(how)}</td><td>${esc(ended)}</td><td>${esc(wentBackWords(p))}</td><td>${esc(secondsWords(p))}</td></tr>`;
     })
     .join("\n");
   const allUnknown = plays.filter((p) => p.began_how === "unknown").length;
@@ -56,7 +81,7 @@ export function renderCheckPage(exported, shown = 20) {
 <h1>Your last ${last.length} plays, newest first</h1>
 <p class="count">${esc(count)}</p>
 <p>From the export made ${esc(when(exported?.exported_at))}. Green: a play you chose. Brown: a play the player brought on. This page was made on your computer and goes nowhere.</p>
-<table><thead><tr><th>Began at</th><th>Video</th><th>How it began</th><th>Seconds heard</th></tr></thead>
+<table><thead><tr><th>Began at</th><th>Video</th><th>How it began</th><th>How it ended</th><th>What you went back to (minute:second)</th><th>Seconds</th></tr></thead>
 <tbody>
 ${rows}
 </tbody></table>

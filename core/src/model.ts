@@ -141,7 +141,23 @@ export interface PlayRow {
    * changed. Plays stored before T1.10 have none. "unknown" whenever the evidence FR-T1.10 names is not there.
    */
   began_how?: BeganHow;
+  /** FR-T1.10: how the play ended, the latest known. */
+  ended_how?: EndedHow;
+  /** FR-T1.10: the stretches heard again after moving the player backwards inside this play, at most 20, in seconds of the video. */
+  went_back?: { start: number; end: number }[];
+  /** FR-T1.10: set when there were more than 20 such stretches. */
+  went_back_more?: true;
+  /** FR-T1.10: on a play that began as "his replay" or "repeated by the player", the ID of the play it repeats. */
+  replay_of?: string;
+  /** FR-T1.10: seconds heard while the player was not muted, its volume above zero and the tab not muted (where seen). Never above heard_seconds. */
+  sounding_seconds?: number;
+  /** FR-T1.10: seconds heard while the tab was the one in view. Never above heard_seconds. */
+  in_view_seconds?: number;
 }
+
+/** FR-T1.10, `ended_how`: the four values, word for word. */
+export const ENDED_HOW = ["played to its end", "he moved to another video", "he left or closed the page", "unknown"] as const;
+export type EndedHow = (typeof ENDED_HOW)[number];
 
 /**
  * FR-T1.10, `began_how`: the nine values, word for word. The first five mean he chose the video; the next
@@ -179,6 +195,13 @@ export interface LivePage {
   began_at?: string;
   /** FR-T1.10: how this viewing began, decided by the content script when the viewing began; the same in every message for it. */
   began_how?: BeganHow;
+  /** FR-T1.10: the rest of the play's new fields, as the page knows them now (see PlayRow). */
+  ended_how?: EndedHow;
+  went_back?: { start: number; end: number }[];
+  went_back_more?: true;
+  replay_of?: string;
+  sounding_seconds?: number;
+  in_view_seconds?: number;
 }
 
 /** D5 Keys: every line shown on the panel, with what the person did with it (T2.2–T2.6). */
