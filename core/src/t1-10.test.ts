@@ -468,7 +468,7 @@ describe("rows from before T1.10, both paths, export and erase", () => {
 describe("the check page Bob reads (checks/t1-10-page.mjs; never shipped)", () => {
   const play = (i: number, how?: BeganHow): PlayRow => ({
     play_id: `p${i}`, source: "live page", ...FACTS, page_title: `Example title ${i} <b>`, started_at: `2026-12-11T20:${String(i).padStart(2, "0")}:00`,
-    heard_seconds: 10 + i, reached_end: "no", recording_id: "", match_state: "unsure", match_rule_version: "", ...(how ? { began_how: how } : {}),
+    heard_seconds: 10 + i, reached_end: "no", recording_id: "", match_state: "unsure", match_rule_version: "", ...(how ? { began_how: how, ended_how: "unknown" } : {}),
   });
   it("lists the last 20 plays newest first in plain words, counts the unknowns, and names plays from before this build", async () => {
     const { renderCheckPage, BEGAN_WORDS } = await import("../../checks/t1-10-page.mjs");
@@ -477,7 +477,7 @@ describe("the check page Bob reads (checks/t1-10-page.mjs; never shipped)", () =
     expect((html.match(/<tr><td/g) ?? []).length).toBe(20);
     expect(html.indexOf("Example title 34")).toBeLessThan(html.indexOf("Example title 33")); // newest first
     expect(html).not.toContain("Example title 1 "); // the oldest falls off
-    expect(html).toContain("Of these 20 plays, 16 say &quot;unknown&quot; for how they began. In the whole export, 16 of 25 plays say &quot;unknown&quot;, and 1 was recorded before this build.");
+    expect(html).toContain("Of these 20 plays, 16 say &quot;unknown&quot; for how they began. In the whole export, 16 of 25 plays say &quot;unknown&quot;; 1 was recorded before this build.");
     expect(html).toContain("&lt;b&gt;"); // a title is text, never markup
     for (const h of BEGAN_HOW.slice(5)) expect(html).toContain((BEGAN_WORDS as Record<string, string>)[h]!.replace(/\(/g, "("));
     const old: string = renderCheckPage({ D1_plays: [play(1), play(2, "his search")] });
@@ -874,5 +874,38 @@ describe("the check page's new columns (Step 2)", () => {
     expect(html).toContain("Nothing.");
     expect(html).toContain("<td>12 heard.</td>"); // a play from before this build: nothing claimed about it
     expect(Object.keys(ENDED_WORDS)).toEqual(["played to its end", "he moved to another video", "he left or closed the page", "unknown"]);
+  });
+});
+
+describe("the check page's two notes, fixed for Bob (2026-12-12)", () => {
+  const base = { source: "live page", ...FACTS, reached_end: "no", recording_id: "", match_state: "unsure", match_rule_version: "" };
+  it("a play from the build's first step (how it began, nothing else new) is named as such, never as a full T1.10 play", async () => {
+    const { renderCheckPage } = await import("../../checks/t1-10-page.mjs");
+    const html: string = renderCheckPage({ D1_plays: [
+      { ...base, play_id: "a", page_title: "Example A", started_at: "2026-12-11T20:00:00", heard_seconds: 30, began_how: "his search" },
+      { ...base, play_id: "b", page_title: "Example B", started_at: "2026-12-11T21:00:00", heard_seconds: 40, began_how: "unknown", ended_how: "unknown", went_back: [], sounding_seconds: 40, in_view_seconds: 40 },
+      { ...base, play_id: "c", page_title: "Example C", started_at: "2026-11-15T19:00:00", heard_seconds: 12 },
+    ] });
+    expect(html).toContain("Of these 3 plays, 1 says &quot;unknown&quot; for how it began. 1 was recorded before this build and 1 by its first step, which kept only how a play began.");
+    const rowA = html.split("\n").find((l) => l.includes("Example A"))!;
+    expect(rowA).toContain("You opened it from a Bilibili search.");
+    expect(rowA).toContain("<td>Recorded by the first step of this build, which kept only how a play began.</td><td></td><td>30 heard.</td>");
+    expect(rowA).not.toContain("?");
+  });
+  it("the export's own time (written in UTC) is shown in local time, as the plays are; a time with no zone is shown as it is", async () => {
+    const { renderCheckPage } = await import("../../checks/t1-10-page.mjs");
+    const utc = "2026-12-12T19:53:26.474Z";
+    const d = new Date(utc);
+    const two = (n: number) => String(n).padStart(2, "0");
+    const expected = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+    expect(renderCheckPage({ exported_at: utc, D1_plays: [] })).toContain(`From the export made ${expected} (local time`);
+    expect(renderCheckPage({ exported_at: "2026-12-12T14:53:00", D1_plays: [] })).toContain("From the export made 2026-12-12 14:53 (local time");
+  });
+  it("one play is said in the singular", async () => {
+    const { renderCheckPage } = await import("../../checks/t1-10-page.mjs");
+    const html: string = renderCheckPage({ D1_plays: [{ ...base, play_id: "a", page_title: "Example A", started_at: "2026-12-11T20:00:00", heard_seconds: 3, began_how: "unknown", ended_how: "unknown" }] });
+    expect(html).toContain("This one play says &quot;unknown&quot; for how it began.");
+    const many: string = renderCheckPage({ D1_plays: Array.from({ length: 22 }, (_, i) => ({ ...base, play_id: `m${i}`, page_title: "Example", started_at: `2026-12-11T20:${String(i).padStart(2, "0")}:00`, heard_seconds: 3, began_how: i === 0 ? "unknown" : "his search", ended_how: "unknown" })) });
+    expect(many).toContain("In the whole export, 1 of 22 plays says &quot;unknown&quot;.");
   });
 });
