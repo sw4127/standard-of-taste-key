@@ -93,6 +93,14 @@ export function mediaOf(doc: Document): HTMLMediaElement | null {
 
 /** "His own action" in the seconds before a change of video: FR-T1.10 says "the seconds before"; five, from the handover. */
 export const ACTION_WINDOW_MS = 5000;
+/**
+ * The player's own loop restarts at once and its autoplay within a few seconds of the end. A start or change
+ * later than this after the end may be his own (a headphone button, a media key, Chrome's media controls make
+ * no event on the page), so it is never put down to the player: it reads "unknown".
+ */
+export const PLAYER_WINDOW_MS = 15000;
+/** A loop with no end reported: an action of his this close before it may be his own drag back, so it reads "unknown". */
+export const RESTART_ACTION_MS = 3000;
 
 /**
  * Where on Bilibili's video page a click of his landed, as a kind. Checked on the live page on 2026-12-11:
@@ -111,6 +119,9 @@ export interface ActionMark {
 
 const SIDE_LIST = ".recommend-list-v1";
 const LIST = ".video-pod, .base-video-sections-v1, .video-section-list, .multi-page";
+/** A video inside the side list is a link to a video; inside a list, one of its items. A click on anything else there (a switch, a header, blank space, the scroll bar) chose no video. */
+const SIDE_LIST_VIDEO = "a[href*='/video/BV']";
+const LIST_ITEM = ".video-pod__item, .video-episode-card, .multi-page li";
 const PLAYER_STEP = ".bpx-player-ctrl-next, .bpx-player-ctrl-prev";
 
 /** The kind of one click, tap or key press. Nothing of the element is kept but this word. */
@@ -121,8 +132,8 @@ export function actionKind(target: EventTarget | null, e: { type: string; button
   const newTab = e.type === "auxclick" || (e.button ?? 0) !== 0 || !!e.ctrlKey || !!e.metaKey || !!e.shiftKey || (link?.getAttribute("target") ?? "").toLowerCase() === "_blank";
   if (link && newTab) return "away";
   if (!el) return "other";
-  if (el.closest(SIDE_LIST)) return "side list";
-  if (el.closest(LIST)) return "list";
+  if (el.closest(SIDE_LIST)) return el.closest(SIDE_LIST_VIDEO) ? "side list" : "other";
+  if (el.closest(LIST)) return el.closest(LIST_ITEM) ? "list" : "other";
   if (el.closest(PLAYER_STEP) || /\/video\/BV/.test(link?.getAttribute("href") ?? "")) return "video link";
   return "other";
 }
@@ -155,21 +166,27 @@ export function beganOnOpen(navigation: string | undefined, referrer: string): B
 export function beganOnChange(o: { changeAt: number; endedAt?: number; action?: ActionMark; nextInList: boolean }): BeganHow {
   const a = o.action;
   const sinceEnd = (x: ActionMark) => o.endedAt === undefined || x.at > o.endedAt;
-  const near = !!a && a.at <= o.changeAt + 1000 && o.changeAt - a.at <= ACTION_WINDOW_MS && sinceEnd(a);
+  const near = !!a && a.at <= o.changeAt && o.changeAt - a.at <= ACTION_WINDOW_MS && sinceEnd(a);
   if (near && a.kind === "side list") return "his click on the side list";
   if (near && a.kind === "list") return "his click in a list";
   if (near && a.kind === "video link") return "his click elsewhere";
-  if (o.endedAt !== undefined && (!a || a.at <= o.endedAt)) return o.nextInList ? "next in a list, by the player" : "autoplay, by the player";
+  const soon = o.endedAt !== undefined && o.changeAt - o.endedAt <= PLAYER_WINDOW_MS;
+  if (soon && (!a || a.at <= o.endedAt!)) return o.nextInList ? "next in a list, by the player" : "autoplay, by the player";
   return "unknown";
 }
 
 /** The same video started again after its end: his replay if he acted between the end and the new start, the player's loop if he did nothing. */
-export function beganOnReplay(o: { endedAt?: number; action?: ActionMark }): BeganHow {
+export function beganOnReplay(o: { endedAt?: number; action?: ActionMark; at: number }): BeganHow {
   if (o.endedAt === undefined) return "unknown";
   const a = o.action;
   if (a && a.at > o.endedAt && a.kind !== "away") return "his replay";
-  if (!a || a.at <= o.endedAt) return "repeated by the player";
+  if ((!a || a.at <= o.endedAt) && o.at - o.endedAt <= PLAYER_WINDOW_MS) return "repeated by the player";
   return "unknown";
+}
+
+/** The player starting the video over from its last two seconds to its first two: its loop, which may report no end. */
+export function isRestart(pos: number | null, currentTime: number, duration: number | undefined): boolean {
+  return !!duration && pos !== null && pos >= duration - 2 && currentTime < 2;
 }
 
 /** Is `next` the item after `prev` in the same list: the next part of one video, or the next item of the same named list? */
@@ -210,6 +227,10 @@ export class HeardClock {
   private last: number | null = null;
   /** The last position seen, playing or not: a move back while paused is still a move back. */
   private pos: number | null = null;
+  /** The second of the video it was at when last told. */
+  get position() {
+    return this.pos;
+  }
   /** The stretch being heard again, and the second he moved back from. */
   private open: { start: number; end: number; from: number } | null = null;
   heard = 0;
@@ -220,7 +241,7 @@ export class HeardClock {
   wentBackMore = false;
   /** Call on every timeupdate. */
   tick(currentTime: number, playing: boolean, moment: Moment = { sounding: true, inView: true }) {
-    const restart = !!moment.duration && this.pos !== null && this.pos >= moment.duration - 2 && currentTime < 2;
+    const restart = isRestart(this.pos, currentTime, moment.duration);
     if (this.pos !== null && currentTime < this.pos - BACK_MIN_S && !restart) this.moveBack(this.pos, currentTime);
     else if (this.pos !== null && currentTime > this.pos + 2) this.close(); // a jump forward ends a stretch
     this.pos = currentTime;

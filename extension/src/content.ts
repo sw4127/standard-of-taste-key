@@ -12,7 +12,7 @@
  */
 import type { BeganHow, EndedHow, LivePage } from "@sot/core/src/model";
 import {
-  actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld,
+  actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, isRestart, RESTART_ACTION_MS, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld,
   videoIdOf, type ActionMark, type PageFacts,
 } from "./page";
 
@@ -154,7 +154,7 @@ function holdOn(mediaChanged: boolean) {
 /** FR-T1.10: how a play begun as the page settles began. */
 function beganFor(same: boolean, next: PageFacts | null, changeAt: number): BeganHow {
   if (!next) return "unknown";
-  if (same) return beganOnReplay({ endedAt, action: lastAction }); // the same video again after its end
+  if (same) return beganOnReplay({ endedAt, action: lastAction, at: Date.now() }); // the same video again after its end
   if (!firstPlayMade && !facts && next.video_id === openedOn) {
     firstPlayMade = true;
     return beganOnOpen(navigationType(), document.referrer);
@@ -241,6 +241,14 @@ const moment = () => ({
 const onTime = () => {
   if (!media) return;
   if (hold || location.href !== lastUrl) check();
+  // The player's loop with no end reported: the play under way reached its end, and what follows is a new play.
+  if (!hold && facts && !clock.ended && isRestart(clock.position, media.currentTime, moment().duration)) {
+    endedAt = Date.now();
+    clock.end();
+    report();
+    const recent = !!lastAction && endedAt - lastAction.at <= RESTART_ACTION_MS;
+    newPlay(recent ? "unknown" : "repeated by the player");
+  }
   (hold ? hold.clock : clock).tick(media.currentTime, !media.paused, moment());
   if (hold && !media.paused) hold.began ??= localIso();
   if (!hold && facts && !media.paused && Date.now() - lastSent >= REPORT_EVERY_MS) send();
@@ -249,7 +257,7 @@ const onPlay = () => {
   playing = true;
   if (hold) return; // what plays while held becomes a play when the page settles
   // FR-T1.9: playing a video again after it reached its end is a new play, with its own row.
-  if (clock.ended) newPlay(beganOnReplay({ endedAt, action: lastAction }));
+  if (clock.ended) newPlay(beganOnReplay({ endedAt, action: lastAction, at: Date.now() }));
   send();
 };
 const onPause = () => {

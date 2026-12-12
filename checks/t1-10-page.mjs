@@ -66,10 +66,13 @@ export function renderCheckPage(exported, shown = 20) {
     })
     .join("\n");
   const allUnknown = plays.filter((p) => p.began_how === "unknown").length;
+  const allBefore = plays.filter((p) => p.began_how === undefined).length;
   const count =
     `Of these ${last.length} plays, ${unknown} ${unknown === 1 ? "says" : "say"} "unknown" for how ${unknown === 1 ? "it" : "they"} began.` +
     (before ? ` ${before} ${before === 1 ? "was" : "were"} recorded before this build.` : "") +
-    (plays.length > last.length ? ` In the whole export, ${allUnknown} of ${plays.length} plays say "unknown".` : "");
+    (plays.length > last.length
+      ? ` In the whole export, ${allUnknown} of ${plays.length} plays say "unknown", and ${allBefore} ${allBefore === 1 ? "was" : "were"} recorded before this build.`
+      : "");
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>T1.10 check: your last plays</title>
 <style>

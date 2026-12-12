@@ -8,6 +8,7 @@
  * A click the browser reports as made by a person is staged by marking the event trusted; a script's click
  * is left untrusted. Titles, IDs, uploaders and lists are made up (rule 8); no one's real plays are used.
  */
+import { beganOnChange } from "../../extension/src/page";
 import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
@@ -476,7 +477,7 @@ describe("the check page Bob reads (checks/t1-10-page.mjs; never shipped)", () =
     expect((html.match(/<tr><td/g) ?? []).length).toBe(20);
     expect(html.indexOf("Example title 34")).toBeLessThan(html.indexOf("Example title 33")); // newest first
     expect(html).not.toContain("Example title 1 "); // the oldest falls off
-    expect(html).toContain("Of these 20 plays, 16 say &quot;unknown&quot; for how they began. In the whole export, 16 of 25 plays say &quot;unknown&quot;.");
+    expect(html).toContain("Of these 20 plays, 16 say &quot;unknown&quot; for how they began. In the whole export, 16 of 25 plays say &quot;unknown&quot;, and 1 was recorded before this build.");
     expect(html).toContain("&lt;b&gt;"); // a title is text, never markup
     for (const h of BEGAN_HOW.slice(5)) expect(html).toContain((BEGAN_WORDS as Record<string, string>)[h]!.replace(/\(/g, "("));
     const old: string = renderCheckPage({ D1_plays: [play(1), play(2, "his search")] });
@@ -585,12 +586,25 @@ describe("went_back: the stretches heard again inside one play", () => {
     s.run(10);
     expect((await s.rows())[0]!.went_back).toEqual([{ start: 30, end: 40 }]);
   });
-  it("the player starting the video over from its last seconds (a loop with no end reported) is not a move back", async () => {
+  it("the player starting the video over from its last seconds with no end reported: not a move back, but the end of one play and a new one", async () => {
     const s = await opened("A");
     s.run(236); // at 256 of 257
     s.seek(0);
     s.run(30);
-    expect((await s.rows())[0]!.went_back).toEqual([]);
+    const rows = await s.rows();
+    expect(rows.map((r) => [r.began_how, r.ended_how, r.reached_end])).toEqual([["unknown", "played to its end", "yes"], ["repeated by the player", "unknown", "no"]]);
+    expect(rows[0]!.went_back).toEqual([]);
+    expect(rows[1]!.replay_of).toBe(rows[0]!.play_id);
+  });
+  it("the same with an action of his just before (it may be his own drag to the start): the new play reads unknown", async () => {
+    const s = await opened("A");
+    s.run(236);
+    s.his(".like");
+    s.seek(0);
+    s.run(30);
+    const rows = await s.rows();
+    expect(rows.map((r) => r.began_how)).toEqual(["unknown", "unknown"]);
+    expect(rows[1]!.replay_of).toBeUndefined();
   });
   it("25 moves back keep 20 and set went_back_more", async () => {
     const s = await opened("A");
@@ -630,6 +644,49 @@ describe("replay_of: a video started again after its end is a new row that names
     expect(rows.map((r) => r.began_how)).toEqual(["unknown", "repeated by the player", "repeated by the player"]);
     expect(rows[1]!.replay_of).toBe(rows[0]!.play_id);
     expect(rows[2]!.replay_of).toBe(rows[1]!.play_id);
+  });
+});
+
+describe("whole-build red-team: a value never says the player chose what he may have chosen, or he chose what the player did", () => {
+  it("a click inside the side list or a list that is on no video (a switch, a header, blank space) chooses nothing", async () => {
+    for (const where of [".recommend-list-v1 .next-play", ".video-pod__header .title"]) {
+      const s = await opened("A", { list: { title: "Example Sessions", active: 1 } });
+      s.end();
+      s.run(1);
+      s.his(where);
+      s.change("C", null);
+      s.run(10);
+      const how = (await s.rows())[1]!.began_how;
+      expect(["autoplay, by the player", "unknown"], where).toContain(how);
+    }
+  });
+  it("a click a moment after the video changed never chose it", async () => {
+    const s = await opened("A");
+    s.end();
+    s.run(1);
+    s.change("C", null);
+    vi.advanceTimersByTime(500); // half a second after the change, before the page settles
+    s.his(".recommend-list-v1 a.rec");
+    s.run(10);
+    expect((await s.rows())[1]!.began_how).not.toMatch(/^his/);
+  });
+  it("the rule itself: a click of his even half a second after the change never chose it", () => {
+    const how = beganOnChange({ changeAt: 10_000, endedAt: 9_000, action: { at: 10_500, kind: "side list" }, nextInList: false });
+    expect(how).not.toMatch(/^his/);
+  });
+  it("a start or change long after the end, with no action seen, reads unknown (a headphone button makes no event on the page)", async () => {
+    const replay = await opened("A");
+    replay.end();
+    replay.run(60);
+    replay.play();
+    replay.run(5);
+    expect((await replay.rows()).map((r) => r.began_how)).toEqual(["unknown", "unknown"]);
+    const change = await opened("A");
+    change.end();
+    change.run(60);
+    change.change("C", null);
+    change.run(5);
+    expect((await change.rows()).map((r) => r.began_how)).toEqual(["unknown", "unknown"]);
   });
 });
 
