@@ -8,6 +8,7 @@
  * no `title_says` and is returned exactly as it was.
  */
 import { TITLE_KINDS, type IsMusic, type MusicWhy, type PlayRow, type TitleKind } from "./model";
+import { isMusicZone } from "./zones";
 
 /**
  * FR-T1.11's word list, word for word, one entry per kind. A word with Latin letters is matched whole, case
@@ -66,12 +67,13 @@ export function titleSays(title: string, tags: readonly string[] = []): TitleKin
 /**
  * FR-T1.11 `is_music` and `music_why`. "music" only on one of the four kinds of evidence; "not music" only on
  * his own mark (a play he marked as not a song), which wins over every other kind; everything else "unsure".
- * A tag or a word of the title never makes a play music. "zone" stays in the list of kinds but is never met
- * in this build: the page shows no category (see model.ts, `page_zone`).
+ * A tag or a word of the title never makes a play music. "zone" is met when the play's `page_zone` is one of
+ * Bilibili's music categories (core/src/zones.ts); a category outside music never makes a play "not music".
  */
-export function isMusic(p: Pick<PlayRow, "match_state" | "page_music">): { is_music: IsMusic; music_why: MusicWhy[] } {
+export function isMusic(p: Pick<PlayRow, "match_state" | "page_music" | "page_zone">): { is_music: IsMusic; music_why: MusicWhy[] } {
   if (p.match_state === "not a song") return { is_music: "not music", music_why: ["his mark"] };
   const why: MusicWhy[] = [];
+  if (isMusicZone(p.page_zone)) why.push("zone");
   if (p.page_music) why.push("page music card");
   if (p.match_state === "certain") why.push("matched song");
   if (p.match_state === "fixed by me") why.push("his fix");

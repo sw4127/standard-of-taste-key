@@ -30,6 +30,12 @@
       "matches": ["https://*.bilibili.com/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.bilibili.com/*"],
+      "js": ["zone.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
     }
   ],
   "permissions": ["sidePanel"],

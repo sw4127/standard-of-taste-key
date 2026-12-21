@@ -4,9 +4,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const src = readFileSync(join(import.meta.dirname, "../dist/content.js"), "utf8");
-if (/(^|[;\s])import[\s{*"']/.test(src) || /\bimport\(/.test(src)) {
-  console.error("dist/content.js imports another file; a content script must stand alone. Keep what content.ts uses out of any module the panel or the background part also imports.");
-  process.exit(1);
+// FR-T1.11: zone.js, the page-world script, is held to the same rule.
+for (const name of ["content.js", "zone.js"]) {
+  const src = readFileSync(join(import.meta.dirname, "../dist", name), "utf8");
+  if (/(^|[;\s])import[\s{*"']/.test(src) || /\bimport\(/.test(src)) {
+    console.error(`dist/${name} imports another file; a content script must stand alone. Keep what it uses out of any module the panel or the background part also imports.`);
+    process.exit(1);
+  }
 }
 console.log("content.js stands alone.");
+console.log("zone.js stands alone.");

@@ -98,7 +98,8 @@ export function faults(plays) {
   const out = [];
   for (const p of plays) {
     if (p.is_music === "not music" && p.match_state !== "not a song") out.push(`"${p.page_title}" reads Not music without your mark.`);
-    if ("page_zone" in p) out.push(`"${p.page_title}" has a category stored, which the page never shows.`);
+    // Amended 2026-12-21: a category number from the page's own state may be stored (digits only); anything else is a fault.
+    if ("page_zone" in p && !/^[1-9][0-9]{0,4}$/.test(String(p.page_zone))) out.push(`"${p.page_title}" has a category stored that is not a Bilibili category number.`);
     for (const k of p.title_says ?? []) if (!KINDS.includes(k)) out.push(`"${p.page_title}" has "${k}" as a title word, which is not one of the seven.`);
     if (isT111(p) && !["music", "not music", "unsure"].includes(p.is_music)) out.push(`"${p.page_title}" has no music value.`);
   }

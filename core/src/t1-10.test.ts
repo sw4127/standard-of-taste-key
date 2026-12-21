@@ -859,7 +859,10 @@ describe("every new field: rows from before, both paths, export, erase, and noth
     expect(files.length).toBeGreaterThan(10);
     for (const f of files) {
       const before = execSync(`git show de12fb5:${f}`, { cwd: root, encoding: "utf8" });
-      expect([...words(readFileSync(join(root, f), "utf8"))].sort(), f).toEqual([...words(before)].sort());
+      // T1.11 page_zone (2026-12-21): the manifest gained the page-world script's entry. These three words are
+      // its configuration, read by Chrome, never shown to a person; no other word may be added.
+      const config = f === "extension/public/manifest.json" ? ["MAIN", "world", "zone.js"] : [];
+      expect([...words(readFileSync(join(root, f), "utf8"))].filter((w) => !config.includes(w)).sort(), f).toEqual([...words(before)].sort());
     }
     // The content script draws nothing on any Bilibili page.
     const content = readFileSync(join(root, "extension/src/content.ts"), "utf8") + readFileSync(join(root, "extension/src/page.ts"), "utf8");
