@@ -5,13 +5,13 @@
  * IndexedDB in this browser (src/storage.ts) and saved after every change; read once when a page opens.
  */
 import { useSyncExternalStore } from "react";
-import { readFound, type AlbumPart, type Found, type HistoryRow, type KeyRow, type NamedSong, type NextRow, type Part, type PlayRow, type Song, type SongFacts } from "../src/model";
+import { readFound, type AlbumPart, type Found, type HistoryRow, type KeyRow, type NamedSong, type NextRow, type Part, type PlayRow, type SeenRow, type Song, type SongFacts } from "../src/model";
 import type { Choice, Words } from "../src/note";
 import { deleteConnection, loadConnection, putConnection } from "../src/storage";
 import { viewOf, type Connection, type ConnectionView, type ReadingRow, type Verdict } from "../src/reading/rows";
 import { countClosedAtOpening, localIso, mayStore } from "../src/recorder";
 import { withEvidence } from "../src/evidence";
-import { deleteHistory, eraseAll, fromRows, loadAll, loadHistories, loadKeys, loadNexts, loadPlays, openDb, putHistory, putKey, putNext, putPlay, saveAll, toRows, type Person, type RecordingRow, type Snapshot, type UsageEvent } from "../src/storage";
+import { deleteHistory, eraseAll, fromRows, loadAll, loadHistories, loadKeys, loadNexts, loadPlays, loadSeen, openDb, putHistory, putSeen, putKey, putNext, putPlay, saveAll, toRows, type Person, type RecordingRow, type Snapshot, type UsageEvent } from "../src/storage";
 
 export interface State {
   /** False until the rows saved in this browser have been read. */
@@ -407,6 +407,19 @@ export const actions = {
   /** FR-T1.9: "Pause recording". Switching it off notes when, so a play begun while paused stays unstored. */
   setRecordingPaused(paused: boolean) {
     set({ ...state, recording_paused: paused, ...(paused ? {} : { recording_resumed_at: localIso() }) });
+  },
+  /** T1.5 (M68): keep the rows he tapped to keep from his Bilibili history page. Null when nothing could be written. */
+  async keepSeen(rows: SeenRow[]): Promise<{ added: number; refreshed: number } | null> {
+    if (!hasIdb()) return null;
+    return putSeen(await db(), rows).catch(() => {
+      saveFailed = true;
+      return null;
+    });
+  },
+  /** T1.5: D17 as it stands, for the export. */
+  async freshSeen(): Promise<SeenRow[]> {
+    if (!hasIdb()) return [];
+    return loadSeen(await db()).catch(() => []);
   },
   /** FR-T1.9 point 5: the plays as D1 holds them now, the background part's included, for the export. */
   async freshPlays(): Promise<PlayRow[]> {

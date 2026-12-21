@@ -11,12 +11,14 @@
  * the player plays next is counted apart, and becomes a play only once the page has settled on a video.
  */
 import type { BeganHow, EndedHow, LivePage } from "@sot/core/src/model";
+import { isHistoryPage, readHistory } from "./history";
 import {
   actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, isRestart, RESTART_ACTION_MS, localIso, mediaOf, pageSays, readPage, readShown, SETTLE_MS, titleStillOld,
   videoIdOf, type ActionMark, type PageFacts, type Shown,
 } from "./page";
 
-export type LiveMessage = { type: "key:page" } & LivePage;
+/** `history`: the page in front is his Bilibili history page, which the panel may offer to read (T1.5). */
+export type LiveMessage = { type: "key:page"; history?: boolean } & LivePage;
 
 // ---- The play under way -------------------------------------------------------------------------------
 
@@ -319,7 +321,9 @@ function bind(m: HTMLMediaElement | null) {
 }
 
 chrome.runtime.onMessage.addListener((msg: { type?: string; muted?: boolean }, _sender, reply) => {
-  if (msg?.type === "key:hello") reply(snapshot());
+  if (msg?.type === "key:hello") reply({ ...snapshot(), history: isHistoryPage(location.href) });
+  // T1.5 (M68): only when he taps in the panel, and only on his history page: the cards it shows now.
+  if (msg?.type === "key:read-history") reply(isHistoryPage(location.href) ? readHistory(document, new Date(performance.timeOrigin), new Date().toISOString()) : null);
   // FR-T1.10: the background part sees this tab's mute, which the page cannot, and says when it changes.
   if (msg?.type === "key:muted") tabMuted = !!msg.muted;
 });

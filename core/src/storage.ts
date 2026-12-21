@@ -8,12 +8,12 @@
  */
 import { withEvidence } from "./evidence";
 import { keyName, parseKey } from "./design/key-colour";
-import type { CreditRole, HistoryRow, KeyRow, NamedSong, NextRow, PlaceRole, PlayRow, SongFacts, Source } from "./model";
+import type { CreditRole, HistoryRow, KeyRow, NamedSong, NextRow, PlaceRole, PlayRow, SeenRow, SongFacts, Source } from "./model";
 import type { Choice, Words } from "./note";
 import type { Connection, ReadingRow } from "./reading/rows";
 
 export const DB_NAME = "the-key";
-const VERSION = 6; // 2: D11 Listening History; 3: D1 Plays; 4: D5 Keys; 5: D7 Next Records; 6: D15 Readings, D16 Model connection
+const VERSION = 7; // 2: D11 Listening History; 3: D1 Plays; 4: D5 Keys; 5: D7 Next Records; 6: D15 Readings, D16 Model connection; 7: D17 Bilibili history
 
 export const STORES = {
   D1: "play_id",
@@ -30,6 +30,7 @@ export const STORES = {
   D14: "words_id",
   D15: "reading_id",
   D16: "provider",
+  D17: "seen_id",
 } as const;
 export type StoreName = keyof typeof STORES;
 
@@ -242,6 +243,33 @@ export async function loadHistories(db: IDBDatabase): Promise<Record<string, His
   for (const r of rows) (out[r.person_id] ??= []).push(r);
   for (const k of Object.keys(out)) out[k]!.sort((a, b) => a.ended_at_utc.localeCompare(b.ended_at_utc));
   return out;
+}
+
+// D17 is kept apart from the snapshot like D11: written only when he taps to keep his history page.
+
+/** Keep rows read from his history page: a row already kept is refreshed and keeps its first_kept_at. */
+export async function putSeen(db: IDBDatabase, rows: SeenRow[]): Promise<{ added: number; refreshed: number }> {
+  const tx = db.transaction("D17", "readwrite");
+  const os = tx.objectStore("D17");
+  const have = new Map(((await req(os.getAll())) as SeenRow[]).map((r) => [r.seen_id, r.first_kept_at]));
+  let added = 0;
+  let refreshed = 0;
+  for (const r of rows) {
+    const first = have.get(r.seen_id);
+    if (first !== undefined) refreshed++;
+    else added++;
+    os.put(first !== undefined ? { ...r, first_kept_at: first } : r);
+    have.set(r.seen_id, first ?? r.first_kept_at);
+  }
+  await done(tx);
+  return { added, refreshed };
+}
+
+/** Every kept history row, oldest viewing first (rows whose time could not be read last). */
+export async function loadSeen(db: IDBDatabase): Promise<SeenRow[]> {
+  const rows = (await req(db.transaction("D17").objectStore("D17").getAll())) as SeenRow[];
+  const key = (r: SeenRow) => (r.seen_at ? `0${r.seen_at}` : "1"); // plain code-unit order: a time first, no time last
+  return rows.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.seen_id < b.seen_id ? -1 : a.seen_id > b.seen_id ? 1 : 0));
 }
 
 export async function loadAll(db: IDBDatabase): Promise<Snapshot> {

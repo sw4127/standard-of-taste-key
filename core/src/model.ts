@@ -99,6 +99,36 @@ export interface HistoryRow {
   ms_played: number;
 }
 
+/**
+ * D17 Bilibili history (T1.5 as ruled by M68, 2026-12-20): one row for each video his own history page at
+ * bilibili.com/history showed when he tapped to keep it. Read from the page in front of him, at his tap only;
+ * nothing is fetched and the page is never scrolled by the extension. A row says what the page said: it cannot
+ * say how long he listened in one sitting, how often, or whether he chose the play (V17).
+ */
+export interface SeenRow {
+  /** `${video_id}@${seen_at ?? seen_text}`: the page keeps one row per video, so a later viewing is a new row. */
+  seen_id: string;
+  video_id: string;
+  title: string;
+  uploader_name: string;
+  /** The page's own words for when, as shown ("今天11:18", "昨天 20:10", "12-15 09:03"). */
+  seen_text: string;
+  /** Local date-time ("YYYY-MM-DDTHH:MM") worked out from seen_text and the time the page loaded; absent when the words could not be read. */
+  seen_at?: string;
+  /** "01:01/43:36" on the page: where he stopped, and the video's length. Absent on rows the page shows as finished. */
+  watched_s?: number;
+  length_s?: number;
+  /** The page says 已看完 (watched to the end). */
+  finished: boolean;
+  /** The page's device icon. */
+  device: SeenDevice;
+  /** When he first, and last, kept this row (ISO). */
+  first_kept_at: string;
+  last_kept_at: string;
+}
+export const SEEN_DEVICES = ["phone", "computer", "pad", "tv", "unknown"] as const;
+export type SeenDevice = (typeof SEEN_DEVICES)[number];
+
 /** A song a line is about: the person's answer and the record's facts together. */
 export interface Song {
   entry: NamedSong;

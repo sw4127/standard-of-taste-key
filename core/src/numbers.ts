@@ -5,7 +5,7 @@
  * presented as findings. The export is one JSON file of every store; other people's rows (a friend's
  * plays, songs, readings, words and events) stay out unless the person ticks to include them.
  */
-import type { HistoryRow, KeyRow, NextRow, PlayRow } from "./model";
+import type { HistoryRow, KeyRow, NextRow, PlayRow, SeenRow } from "./model";
 import type { Snapshot, UsageEvent } from "./storage";
 
 export const ACTS = ["proof_opened", "made_opened", "next_search_opened", "uploader_opened", "line_dropped"] as const;
@@ -61,6 +61,8 @@ export interface Everything {
   keys: KeyRow[];
   nexts: NextRow[];
   histories: Record<string, HistoryRow[]>;
+  /** D17, his Bilibili history page as he kept it (T1.5). */
+  seen?: SeenRow[];
 }
 
 /** The export: every store; rows about anyone but "me" only when the person asks for them. */
@@ -84,5 +86,7 @@ export function exportRecord(all: Everything, includeOthers: boolean, at: string
     D14_my_words: mine(s.words),
     // FR-T9.9: the readings, shown as they were made. D16 (the key) is never part of an export.
     D15_readings: mine(s.readings ?? []),
+    // T1.5: what his own Bilibili history page showed when he tapped to keep it.
+    D17_bilibili_history: all.seen ?? [],
   };
 }

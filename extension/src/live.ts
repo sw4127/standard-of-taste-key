@@ -7,9 +7,10 @@ import type { LivePage } from "@sot/core/src/model";
 import type { LiveMessage } from "./content";
 
 /** The page in front: what plays on it, and whether it is a Bilibili page at all (FR-T1.7). */
-export function useLivePage(): { live: LivePage | null; onBilibili: boolean } {
+export function useLivePage(): { live: LivePage | null; onBilibili: boolean; onHistory: boolean } {
   const [live, setLive] = useState<LivePage | null>(null);
   const [onBilibili, setOnBilibili] = useState(false);
+  const [onHistory, setOnHistory] = useState(false);
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.tabs?.query) return;
     let active: number | undefined;
@@ -18,14 +19,17 @@ export function useLivePage(): { live: LivePage | null; onBilibili: boolean } {
       active = tab?.id;
       if (active === undefined) {
         setOnBilibili(false);
+        setOnHistory(false);
         return setLive(null);
       }
       try {
         const r = (await chrome.tabs.sendMessage(active, { type: "key:hello" })) as LiveMessage | undefined;
         setOnBilibili(!!r);
+        setOnHistory(!!r?.history);
         setLive(r?.facts ? r : null);
       } catch {
         setOnBilibili(false); // no content script here: not a Bilibili page
+        setOnHistory(false);
         setLive(null);
       }
     };
@@ -49,5 +53,5 @@ export function useLivePage(): { live: LivePage | null; onBilibili: boolean } {
       chrome.tabs.onUpdated.removeListener(onUpdated);
     };
   }, []);
-  return { live, onBilibili };
+  return { live, onBilibili, onHistory };
 }

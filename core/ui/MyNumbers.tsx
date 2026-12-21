@@ -30,7 +30,8 @@ export function MyNumbers() {
     const at = new Date().toISOString();
     // FR-T1.9 point 5: D1 read afresh, so plays the background part kept after this panel opened are in the file.
     const plays = await actions.freshPlays();
-    const data = exportRecord({ snapshot: toSnapshot(st), plays, keys: st.keys, nexts: st.nexts, histories: st.histories }, includeOthers, at);
+    const seen = await actions.freshSeen();
+    const data = exportRecord({ snapshot: toSnapshot(st), plays, keys: st.keys, nexts: st.nexts, histories: st.histories, seen }, includeOthers, at);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
     a.download = `my-record-${at.slice(0, 10)}.json`;
