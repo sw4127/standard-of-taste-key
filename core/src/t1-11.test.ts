@@ -87,6 +87,8 @@ describe("title_says: what the title and tags say, never what the recording is",
     ["Glass Harbour 降调", "changed speed or pitch"], ["升调版", "changed speed or pitch"], ["加速版", "changed speed or pitch"], ["慢速版", "changed speed or pitch"],
     ["Glass Harbour (slowed)", "changed speed or pitch"], ["Glass Harbour sped up", "changed speed or pitch"],
     ["官方 MV", "official"], ["Glass Harbour Official Video", "official"], ["Glass Harbour [MV]", "official"],
+    // Live, 2026-12-21: a title drew "Playlist" in mathematical bold letters and the scan missed it.
+    ["\u{1D64B}\u{1D661}\u{1D656}\u{1D66E}\u{1D661}\u{1D65E}\u{1D668}\u{1D669} | winter", "several songs"], ["Glass Harbour Ｃｏｖｅｒ", "cover"],
   ];
   it.each(cases)("%s → %s", (title, kind) => {
     expect(titleSays(title)).toContain(kind);

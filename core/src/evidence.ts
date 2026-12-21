@@ -58,7 +58,8 @@ export const isMusicTag = (tag: string) => /^发现《.*》$/.test(tag.trim());
 
 /** FR-T1.11 `title_says`: the kinds whose words the title or a tag holds, in the list's order; empty when none. */
 export function titleSays(title: string, tags: readonly string[] = []): TitleKind[] {
-  const texts = [title, ...tags.filter((t) => !isMusicTag(t))];
+  // NFKC first, so letters a title draws in a decorative alphabet (𝙋𝙡𝙖𝙮𝙡𝙞𝙨𝙩, Ｃｏｖｅｒ) read as the plain word.
+  const texts = [title, ...tags.filter((t) => !isMusicTag(t))].map((t) => t.normalize("NFKC"));
   return TITLE_KINDS.filter((k) => TITLE_WORDS[k].some((w) => texts.some((t) => holds(t, w))));
 }
 
