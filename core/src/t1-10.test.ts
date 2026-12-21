@@ -278,6 +278,15 @@ describe("began_how: one test for each of the nine values", () => {
       expect((await s.rows()).map((r) => r.began_how)).toEqual(["unknown"]);
     }
   });
+  it("unknown: a page Bilibili moved to its /zh-Hans/ address, whose referrer is the same video (item C, found live 2026-12-21)", async () => {
+    const { beganOnOpen } = await import("../../extension/src/page");
+    const zh = `https://www.bilibili.com/zh-Hans/video/${V.A.id}/`;
+    expect(beganOnOpen("navigate", url("A"), zh)).toBe("unknown");
+    expect(beganOnOpen("navigate", `https://www.bilibili.com/video/${V.B.id}/`, zh)).toBe("his click elsewhere");
+    expect(beganOnOpen("navigate", "https://search.bilibili.com/all?keyword=x", zh)).toBe("his search");
+    const s = await opened("A", { referrer: `https://www.bilibili.com/video/${V.A.id}/?spm_id_from=x` });
+    expect(hows(await s.rows())).toEqual([[V.A.title, "unknown"]]);
+  });
   it("every value stored is one of the nine, word for word", () => {
     expect(BEGAN_HOW).toEqual([
       "his search", "his click on the side list", "his click in a list", "his click elsewhere", "his replay",

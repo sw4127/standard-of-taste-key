@@ -22,10 +22,10 @@ export const BEGAN_WORDS = {
   "repeated by the player": "The player played it again by itself after it ended (loop).",
   unknown: "Not known how it began.",
 };
-const BEFORE = "Recorded before this build, so how it began was not kept.";
+export const BEFORE = "Recorded before this build, so how it began was not kept.";
 /** A play stored by T1.10's first step (commit e755666), which kept how a play began and nothing else new. */
-const STEP_ONE = "Recorded by the first step of this build, which kept only how a play began.";
-const isStepOne = (p) => p.began_how !== undefined && p.ended_how === undefined;
+export const STEP_ONE = "Recorded by the first step of this build, which kept only how a play began.";
+export const isStepOne = (p) => p.began_how !== undefined && p.ended_how === undefined;
 
 /** FR-T1.10's four values of `ended_how`, in plain words. */
 export const ENDED_WORDS = {
@@ -38,7 +38,7 @@ export const ENDED_WORDS = {
 /** Seconds of the video as minutes and seconds: 75 is 1:15. */
 const mmss = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`;
 /** What he went back to, in plain words. */
-function wentBackWords(p) {
+export function wentBackWords(p) {
   if (p.began_how === undefined || isStepOne(p)) return "";
   const list = p.went_back ?? [];
   if (!list.length) return "Nothing.";
@@ -46,18 +46,18 @@ function wentBackWords(p) {
   return `${parts}${p.went_back_more ? "; and more than 20 in all" : ""}.`;
 }
 /** Seconds heard, sounding and in view, in one line. */
-function secondsWords(p) {
+export function secondsWords(p) {
   if (p.began_how === undefined || isStepOne(p)) return `${p.heard_seconds} heard.`;
   return `${p.heard_seconds} heard, ${p.sounding_seconds ?? "?"} with sound on, ${p.in_view_seconds ?? "?"} in view.`;
 }
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const when = (iso) => (iso ? iso.replace("T", " ").slice(0, 16) : "");
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const when = (iso) => (iso ? iso.replace("T", " ").slice(0, 16) : "");
 /**
  * A time shown in this computer's local time. The export's own time is written in UTC (it ends in "Z"); a
  * time with no zone, as the play times are, is read as local already and comes out as it went in.
  */
-function local(iso) {
+export function local(iso) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return when(iso);

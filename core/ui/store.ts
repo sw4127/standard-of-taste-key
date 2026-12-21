@@ -10,6 +10,7 @@ import type { Choice, Words } from "../src/note";
 import { deleteConnection, loadConnection, putConnection } from "../src/storage";
 import { viewOf, type Connection, type ConnectionView, type ReadingRow, type Verdict } from "../src/reading/rows";
 import { countClosedAtOpening, localIso, mayStore } from "../src/recorder";
+import { withEvidence } from "../src/evidence";
 import { deleteHistory, eraseAll, fromRows, loadAll, loadHistories, loadKeys, loadNexts, loadPlays, openDb, putHistory, putKey, putNext, putPlay, saveAll, toRows, type Person, type RecordingRow, type Snapshot, type UsageEvent } from "../src/storage";
 
 export interface State {
@@ -301,7 +302,9 @@ export const actions = {
    * not be stored (recording paused, or begun before recording was switched back on or before an erase)
    * is kept nowhere, and nothing that points at it is logged.
    */
-  async savePlay(row: PlayRow) {
+  async savePlay(given: PlayRow) {
+    // FR-T1.11: title_says and is_music follow what the play holds now (a row from before T1.11 is left as it was).
+    const row = withEvidence(given);
     if (unstored.has(row.play_id)) return; // refused once in this panel: refused for good
     const kept = state.plays.some((p) => p.play_id === row.play_id);
     if (state.recording_paused || (!kept && !mayStore(row.started_at, state))) {
@@ -394,7 +397,8 @@ export const actions = {
     set({ ...state, readings: [...state.readings.filter((x) => x.person_id !== r.person_id), r] });
   },
   /** FR-T1.9 point 3: the song the rule named for a play already on the record. Naming is not storing a play, so a pause does not stop it. */
-  async saveMatch(row: PlayRow) {
+  async saveMatch(given: PlayRow) {
+    const row = withEvidence(given);
     if (!state.plays.some((p) => p.play_id === row.play_id)) return;
     state = { ...state, plays: state.plays.map((p) => (p.play_id === row.play_id ? row : p)) };
     emit();

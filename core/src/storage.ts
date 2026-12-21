@@ -6,6 +6,7 @@
  *
  * FR-T1.6: "Erase everything in this browser" clears every store and records last_erased_at in D8.
  */
+import { withEvidence } from "./evidence";
 import { keyName, parseKey } from "./design/key-colour";
 import type { CreditRole, HistoryRow, KeyRow, NamedSong, NextRow, PlaceRole, PlayRow, SongFacts, Source } from "./model";
 import type { Choice, Words } from "./note";
@@ -281,7 +282,7 @@ export async function eraseAll(db: IDBDatabase, at: string, keep: Pick<Settings,
 
 export async function putPlay(db: IDBDatabase, row: PlayRow): Promise<void> {
   const tx = db.transaction("D1", "readwrite");
-  tx.objectStore("D1").put(row);
+  tx.objectStore("D1").put(withEvidence(row));
   await done(tx);
 }
 
@@ -293,7 +294,7 @@ export async function updatePlay(db: IDBDatabase, play_id: string, change: (earl
   const tx = db.transaction("D1", "readwrite");
   const os = tx.objectStore("D1");
   const row = change(((await req(os.get(play_id))) as PlayRow | undefined) ?? null);
-  if (row) os.put(row);
+  if (row) os.put(withEvidence(row));
   await done(tx);
 }
 
@@ -303,8 +304,9 @@ export async function updatePlays(db: IDBDatabase, change: (p: PlayRow) => PlayR
   const os = tx.objectStore("D1");
   const written: PlayRow[] = [];
   for (const p of (await req(os.getAll())) as PlayRow[]) {
-    const row = change(p);
-    if (row) {
+    const changed = change(p);
+    if (changed) {
+      const row = withEvidence(changed);
       os.put(row);
       written.push(row);
     }

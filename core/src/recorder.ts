@@ -8,6 +8,7 @@
  * (mayStore): never while recording is paused, and never a play that began before recording was last
  * switched back on or before the last erase.
  */
+import { withEvidence } from "./evidence";
 import { localIso } from "./localtime";
 import type { LivePage, PageFacts, PlayRow } from "./model";
 import { getPlay, loadSettings, updatePlay, updatePlays, type Settings } from "./storage";
@@ -55,6 +56,25 @@ export function t110Fields(msg: LivePage, earlier: PlayRow | null, heard: number
 }
 
 /**
+ * FR-T1.11: what the page said about the video, from one message and the row already stored. A row stored
+ * before T1.11 (it has no `title_says`) gets nothing and stays exactly as it was. Each addition is kept from
+ * the first message that carried it and never changed after: the page is read only once it shows this video,
+ * so the first value read is this video's, and a later one could already be the next video's.
+ * `title_says` and `is_music` are made from the row itself (core/src/evidence.ts, withEvidence).
+ */
+export function t111Fields(msg: LivePage, earlier: PlayRow | null): Partial<PlayRow> {
+  if (earlier && earlier.title_says === undefined) return {};
+  const music = earlier?.page_music ?? msg.page_music;
+  const chapters = earlier?.page_chapters ?? msg.page_chapters;
+  const more = earlier?.page_chapters ? earlier.page_chapters_more : msg.page_chapters_more;
+  return {
+    title_says: earlier?.title_says ?? [],
+    ...(music ? { page_music: music } : {}),
+    ...(chapters ? { page_chapters: chapters, ...(more ? { page_chapters_more: true as const } : {}) } : {}),
+  };
+}
+
+/**
  * The row to store for one message, or null when there is nothing to store: a page that is not a
  * video page, or a video not yet heard for a second (T1.9 defect fix: a row is never begun at 0 seconds,
  * so a video that never played leaves none). An earlier row for the same play is added to, never
@@ -72,10 +92,11 @@ export function rowFor(msg: LivePage, earlier: PlayRow | null, at: string): Play
   const length = earlier?.duration_seconds ?? msg.duration_seconds;
   const extra = length ? { duration_seconds: length } : {};
   const t10 = t110Fields(msg, earlier, heard, reached_end);
-  if (earlier && earlier.match_rule_version) return { ...earlier, ...extra, heard_seconds: heard, reached_end, ...t10 };
+  const t11 = t111Fields(msg, earlier);
+  if (earlier && earlier.match_rule_version) return withEvidence({ ...earlier, ...extra, heard_seconds: heard, reached_end, ...t10, ...t11 });
   // Not matched yet: the page's latest facts are taken, since Bilibili can redraw a title late.
-  if (earlier) return { ...earlier, ...pageFields(f), ...extra, heard_seconds: heard, reached_end, ...t10 };
-  return {
+  if (earlier) return withEvidence({ ...earlier, ...pageFields(f), ...extra, heard_seconds: heard, reached_end, ...t10, ...t11 });
+  return withEvidence({
     play_id: playIdOf(msg.play_token), source: "live page", ...pageFields(f),
     started_at: msg.began_at ?? at, heard_seconds: heard, reached_end,
     // Not matched yet: the empty rule version says the rule has not been tried on this play.
@@ -84,7 +105,9 @@ export function rowFor(msg: LivePage, earlier: PlayRow | null, at: string): Play
     // FR-T1.10: set once, here, when the play is first stored; the branches above never change it.
     ...(msg.began_how ? { began_how: msg.began_how } : {}),
     ...t10,
-  };
+    // FR-T1.11
+    ...t11,
+  });
 }
 
 /** FR-T1.10: is another play (the one a replay repeats) on the record? A read of that play only, never of the play being stored. */

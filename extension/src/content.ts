@@ -12,8 +12,8 @@
  */
 import type { BeganHow, EndedHow, LivePage } from "@sot/core/src/model";
 import {
-  actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, isRestart, RESTART_ACTION_MS, localIso, mediaOf, readPage, SETTLE_MS, titleStillOld,
-  videoIdOf, type ActionMark, type PageFacts,
+  actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, isRestart, RESTART_ACTION_MS, localIso, mediaOf, pageSays, readPage, readShown, SETTLE_MS, titleStillOld,
+  videoIdOf, type ActionMark, type PageFacts, type Shown,
 } from "./page";
 
 export type LiveMessage = { type: "key:page" } & LivePage;
@@ -39,6 +39,11 @@ let endedHow: EndedHow = "unknown";
 let replayOf: string | undefined;
 /** FR-T1.10: whether Chrome has muted this tab, as the background part tells it (undefined: not known). */
 let tabMuted: boolean | undefined;
+
+/** FR-T1.11: what the page showed (music tag, description) while the play under way was its video, last read. */
+let shownNow: Shown | undefined;
+/** FR-T1.11: what the page showed for the video before, when this play's video came by a change inside the page. */
+let shownBefore: Shown | undefined;
 
 let media: HTMLMediaElement | null = null;
 let playing = false;
@@ -76,6 +81,9 @@ function newPlay(how: BeganHow, c = new HeardClock(), at?: string) {
   endedHow = "unknown";
   // FR-T1.10: a replay or the player's loop names the play it repeats.
   replayOf = how === "his replay" || how === "repeated by the player" ? `play-${before}` : undefined;
+  // FR-T1.11: the same video again shows the same page, which is its own; another video must show something new.
+  shownBefore = replayOf ? undefined : shownNow;
+  if (!replayOf) shownNow = undefined;
 }
 
 // ---- T1.10: his own actions, as kinds -------------------------------------------------------------------
@@ -107,12 +115,19 @@ const snapshot = (): LiveMessage => {
   if (live && !began) began = localIso();
   const heard = Math.floor(clock.heard);
   const { went_back, more } = clock.stretches();
+  // FR-T1.11: the page is read only while it has settled on this play's video; a frozen play adds nothing.
+  let says = {};
+  if (facts && !hold) {
+    shownNow = readShown(document);
+    says = pageSays(shownNow, shownBefore);
+  }
   return {
     type: "key:page", facts, play_token: token, heard_seconds: heard, playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}),
     // FR-T1.10
     began_how: beganHow, ended_how: clock.ended ? "played to its end" : endedHow, went_back, ...(more ? { went_back_more: true as const } : {}),
     ...(replayOf ? { replay_of: replayOf } : {}),
     sounding_seconds: Math.min(heard, Math.floor(clock.sounding)), in_view_seconds: Math.min(heard, Math.floor(clock.inView)),
+    ...says,
   };
 };
 
@@ -157,7 +172,7 @@ function beganFor(same: boolean, next: PageFacts | null, changeAt: number): Bega
   if (same) return beganOnReplay({ endedAt, action: lastAction, at: Date.now() }); // the same video again after its end
   if (!firstPlayMade && !facts && next.video_id === openedOn) {
     firstPlayMade = true;
-    return beganOnOpen(navigationType(), document.referrer);
+    return beganOnOpen(navigationType(), document.referrer, location.href);
   }
   firstPlayMade = true;
   return beganOnChange({ changeAt, endedAt, action: lastAction, nextInList: isNextInList(facts, next) });

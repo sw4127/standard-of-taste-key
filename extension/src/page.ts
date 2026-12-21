@@ -5,7 +5,7 @@
  */
 
 import { isRemovedVideoTitle } from "@sot/core/src/match/removed";
-import type { BeganHow, PageFacts } from "@sot/core/src/model";
+import type { BeganHow, LivePage, PageFacts } from "@sot/core/src/model";
 export type { PageFacts };
 
 const BV = /\/video\/(BV[0-9A-Za-z]{10})/;
@@ -145,8 +145,14 @@ export function actionKind(target: EventTarget | null, e: { type: string; button
  * "back_forward", so it reads "unknown", as does a reload, or a page opened with no page before it (an
  * address typed in, a bookmark, another program).
  */
-export function beganOnOpen(navigation: string | undefined, referrer: string): BeganHow {
+export function beganOnOpen(navigation: string | undefined, referrer: string, url = ""): BeganHow {
   if (navigation !== "navigate" || !referrer) return "unknown";
+  // Found on the live page on 2026-12-21 (T1.10 item C): Bilibili can move a video page to its own
+  // /zh-Hans/video/… address a second after it opens, as a new page load whose referrer is the same video's
+  // first address. Such a referrer says nothing of how he came to the video (a restored tab would read as his
+  // click), so it reads "unknown".
+  const here = videoIdOf(url);
+  if (here && videoIdOf(referrer) === here) return "unknown";
   let host = "";
   try {
     host = new URL(referrer).hostname;
@@ -313,4 +319,76 @@ export class HeardClock {
     this.wentBackMore ||= other.wentBackMore;
     if (other.open) this.open = other.open;
   }
+}
+
+// ---- T1.11: what the page itself says the video is (FR-T1.11) -------------------------------------------
+//
+// Read from the page in front of him, as a person sees it; nothing is fetched and no page data is read.
+// Checked on the live page on 2026-12-21 (in Claude's own browser, not signed in, not in Bob's Chrome):
+// the description is `#v_desc .basic-desc-info`, its lines separated by line breaks; Bilibili's music tag is
+// `.bgm-tag .bgm-link` among the tags, reading "发现《title》", with no artist. The page shows no category.
+
+/** FR-T1.11: at most this many time marks are kept; `page_chapters_more` says there were more (E-R11, a convention). */
+export const CHAPTERS_MAX = 60;
+/** Engineering's convention: the text kept for one mark's line is cut at this many characters. */
+export const CHAPTER_TEXT_MAX = 200;
+
+/** What the page shows about the video right now: its music tag's text and its description, as shown. */
+export interface Shown {
+  music: string;
+  desc: string;
+}
+
+export function readShown(doc: Document): Shown {
+  const desc = doc.querySelector("#v_desc .basic-desc-info") ?? doc.querySelector(".video-desc-container .basic-desc-info");
+  return { music: text(doc.querySelector(".bgm-tag .bgm-link")), desc: (desc?.textContent ?? "").trim() };
+}
+
+/** FR-T1.11 `page_music`: the song title in Bilibili's own tag "发现《…》"; absent when the tag is not there or reads otherwise. */
+export function musicOf(shown: string): { title: string } | undefined {
+  const m = /^发现《(.+)》$/.exec(shown.trim());
+  const title = m?.[1]?.trim();
+  return title ? { title } : undefined;
+}
+
+// A time mark: h:mm:ss, or m:ss / mm:ss (minutes up to 99). Seconds and the minutes of an hour mark stay
+// under 60, and a mark never touches another digit or colon, so "2024:01" or "12:345" is no mark.
+const MARK = String.raw`(?<![\d:])(?:(\d{1,2}):([0-5]\d):([0-5]\d)|(\d{1,2}):([0-5]\d))(?![\d:])`;
+// Engineering's convention: a mark counts only at the start of its line (after an optional number such as
+// "01." and an optional bracket) or at its end, which is where song lists put them. A time inside a
+// sentence ("演出 19:30 开始") is not a time mark of the video.
+const AT_START = new RegExp(String.raw`^\s*(?:\d{1,3}\s*[.、)）]\s*)?[\[(【（]?\s*${MARK}\s*[\])】）]?`);
+const AT_END = new RegExp(String.raw`[\[(【（]?\s*${MARK}\s*[\])】）]?\s*$`);
+const seconds = (m: RegExpExecArray) => {
+  const n = (i: number) => Number(m[i] ?? 0);
+  return m[1] !== undefined ? n(1) * 3600 + n(2) * 60 + n(3) : n(4) * 60 + n(5);
+};
+const tidy = (s: string) => s.replace(/^[\s\-–—:：|｜·•.、]+|[\s\-–—:：|｜·•]+$/g, "").replace(/\s+/g, " ").slice(0, CHAPTER_TEXT_MAX);
+
+/** FR-T1.11 `page_chapters`: two or more time marks, each its second and its line's text; at most 60. Null otherwise. */
+export function readChapters(desc: string): { chapters: { second: number; text: string }[]; more: boolean } | null {
+  const found: { second: number; text: string }[] = [];
+  for (const line of desc.split(/\r?\n/)) {
+    const m = AT_START.exec(line) ?? AT_END.exec(line);
+    if (!m) continue;
+    found.push({ second: seconds(m), text: tidy(line.slice(0, m.index) + " " + line.slice(m.index + m[0].length)) });
+  }
+  if (found.length < 2) return null;
+  return { chapters: found.slice(0, CHAPTERS_MAX), more: found.length > CHAPTERS_MAX };
+}
+
+/**
+ * What of the page may go into the play under way. When the video changed inside the page, the music tag
+ * and the description are taken only once they differ from what the page showed for the video before: until
+ * Bilibili redraws them they are the last video's, and a stored value that says what the page did not show
+ * for this video is the fail line of FR-T1.11. If two videos truly share a description, this one keeps none
+ * (absent is never a failure).
+ */
+export function pageSays(now: Shown, before: Shown | undefined): Pick<LivePage, "page_music" | "page_chapters" | "page_chapters_more"> {
+  const music = now.music && now.music !== before?.music ? musicOf(now.music) : undefined;
+  const ch = now.desc && now.desc !== before?.desc ? readChapters(now.desc) : null;
+  return {
+    ...(music ? { page_music: music } : {}),
+    ...(ch ? { page_chapters: ch.chapters, ...(ch.more ? { page_chapters_more: true as const } : {}) } : {}),
+  };
 }

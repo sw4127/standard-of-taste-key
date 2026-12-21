@@ -153,7 +153,46 @@ export interface PlayRow {
   sounding_seconds?: number;
   /** FR-T1.10: seconds heard while the tab was the one in view. Never above heard_seconds. */
   in_view_seconds?: number;
+  /**
+   * FR-T1.11 (Amendment of 2026-12-14). Every field below is optional; a play stored before T1.11 has none.
+   * A play stored from T1.11 on always has `title_says` (an empty list when no word was found), which is
+   * how a T1.11 row is told from an older one. `page_zone` is never set: Bilibili's page shows no category
+   * to a person (checked live on 2026-12-21), and the build stores nothing the page did not show.
+   */
+  page_zone?: string;
+  /** FR-T1.11: Bilibili's own music tag on the page ("发现《…》"), as it shows it: a song title; no artist is shown. */
+  page_music?: PageMusic;
+  /** FR-T1.11: the kinds of version word found in the title and tags. Says what the title says, never what the recording is. */
+  title_says?: TitleKind[];
+  /** FR-T1.11: the time marks of the description shown on the page, two or more, at most 60. */
+  page_chapters?: Chapter[];
+  /** FR-T1.11: set when the description listed more than 60 time marks. */
+  page_chapters_more?: true;
+  /** FR-T1.11: decided by code from the evidence above and the play's match (core/src/evidence.ts). */
+  is_music?: IsMusic;
+  /** FR-T1.11: every kind of evidence `is_music` rests on. */
+  music_why?: MusicWhy[];
 }
+
+/** FR-T1.11: the page's music tag, as shown. */
+export interface PageMusic {
+  title: string;
+  artist?: string;
+}
+/** FR-T1.11: one time mark, its second and the text on its line. */
+export interface Chapter {
+  second: number;
+  text: string;
+}
+/** FR-T1.11, `title_says`: the seven kinds, word for word. */
+export const TITLE_KINDS = ["cover", "live", "remix", "instrumental", "several songs", "changed speed or pitch", "official"] as const;
+export type TitleKind = (typeof TITLE_KINDS)[number];
+/** FR-T1.11, `is_music`: the three values. */
+export const IS_MUSIC = ["music", "not music", "unsure"] as const;
+export type IsMusic = (typeof IS_MUSIC)[number];
+/** FR-T1.11, `music_why`: the kinds of evidence. "his mark" is the one kind behind "not music". */
+export const MUSIC_WHY = ["zone", "page music card", "matched song", "his fix", "his mark"] as const;
+export type MusicWhy = (typeof MUSIC_WHY)[number];
 
 /** FR-T1.10, `ended_how`: the four values, word for word. */
 export const ENDED_HOW = ["played to its end", "he moved to another video", "he left or closed the page", "unknown"] as const;
@@ -202,6 +241,10 @@ export interface LivePage {
   replay_of?: string;
   sounding_seconds?: number;
   in_view_seconds?: number;
+  /** FR-T1.11: what the page shows about this video now, read only once it is this video's own (content.ts). */
+  page_music?: PageMusic;
+  page_chapters?: Chapter[];
+  page_chapters_more?: true;
 }
 
 /** D5 Keys: every line shown on the panel, with what the person did with it (T2.2–T2.6). */
