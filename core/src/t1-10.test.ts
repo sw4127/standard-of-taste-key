@@ -857,9 +857,13 @@ describe("every new field: rows from before, both paths, export, erase, and noth
     const files = execSync("git ls-files core/ui extension/src extension/sidepanel.html extension/public web/app web/src", { cwd: root, encoding: "utf8" })
       .split("\n").filter((f) => /\.(tsx|html|json|css)$/.test(f) && !f.includes(".test."));
     expect(files.length).toBeGreaterThan(10);
-    for (const f of files) {
+    // T1.5 (M68, 2026-12-21) is the one later build that adds to a screen, by name: its card, and the two words
+    // that place it in the panel. Its own words are held by t1-5.test.ts. Nothing else may change.
+    const T15_FILES = ["core/ui/HistoryKeep.tsx"];
+    const T15_WORDS: Record<string, string[]> = { "extension/src/sidepanel.tsx": ["@sot/core/ui/HistoryKeep", "key:read-history"] };
+    for (const f of files.filter((x) => !T15_FILES.includes(x))) {
       const before = execSync(`git show de12fb5:${f}`, { cwd: root, encoding: "utf8" });
-      expect([...words(readFileSync(join(root, f), "utf8"))].sort(), f).toEqual([...words(before)].sort());
+      expect([...words(readFileSync(join(root, f), "utf8"))].sort(), f).toEqual([...new Set([...words(before), ...(T15_WORDS[f] ?? [])])].sort());
     }
     // The content script draws nothing on any Bilibili page.
     const content = readFileSync(join(root, "extension/src/content.ts"), "utf8") + readFileSync(join(root, "extension/src/page.ts"), "utf8");

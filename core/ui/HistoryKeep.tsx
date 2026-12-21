@@ -29,7 +29,7 @@ export function keptSentence(read: HistoryPageRead, saved: { added: number; refr
 
 export const HISTORY_WORDS = {
   label: "Your Bilibili history",
-  what: "The Key can keep what this page shows: each video, when and on which device you played it, and how far you got. It keeps only the rows on screen now, so scroll down first, as far back as you want. Live streams and shows are left out.",
+  what: "The Key can keep what this page shows: each video, when and on which device you played it, and how far you got. It keeps only the rows on screen now, so scroll down first, to the oldest row you mean to keep. Live streams and shows are left out.",
   button: "Keep what this page shows",
   empty: "This page shows no videos yet. Scroll down until they load, then tap again.",
   failed: "Nothing was kept. Reload this page and tap again.",

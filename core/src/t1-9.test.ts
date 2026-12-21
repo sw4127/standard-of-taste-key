@@ -660,7 +660,8 @@ describe("the content script stands alone (a classic script cannot import)", () 
   it("content.ts imports nothing from core but types, so nothing it uses can be split into a shared chunk", () => {
     const src = readFileSync(join(import.meta.dirname, "../../extension/src/content.ts"), "utf8");
     const imports = [...src.matchAll(/^import (type )?.* from "([^"]+)";$/gm)];
-    for (const m of imports) if (!m[1]) expect(m[2]).toBe("./page");
+    // T1.5 adds ./history, which itself imports only types (held by t1-5.test.ts); the build still checks content.js stands alone.
+    for (const m of imports) if (!m[1]) expect(["./page", "./history"]).toContain(m[2]);
   });
 });
 
