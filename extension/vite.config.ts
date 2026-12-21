@@ -16,6 +16,8 @@ export default defineConfig({
         background: resolve(import.meta.dirname, "src/background.ts"),
         // A content script is a classic script: content.js must stand alone, importing nothing.
         content: resolve(import.meta.dirname, "src/content.ts"),
+        // FR-T1.11: the page-world script, also a classic script that must stand alone.
+        zone: resolve(import.meta.dirname, "src/zone-main.ts"),
       },
       output: {
         entryFileNames: "[name].js",

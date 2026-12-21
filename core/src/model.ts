@@ -188,6 +188,13 @@ export interface PlayRow {
    * A play stored from T1.11 on always has `title_says` (an empty list when no word was found), which is
    * how a T1.11 row is told from an older one. `page_zone` is never set: Bilibili's page shows no category
    * to a person (checked live on 2026-12-21), and the build stores nothing the page did not show.
+   *
+   * Amended 2026-12-21 (the line above is kept as history): `page_zone` is Bilibili's category number for
+   * the video (its "tid"), written as digits ("31"), from the page's own state, read by a script in the
+   * page's world (extension/src/zone-main.ts). It is kept only when the state names the same video as
+   * the address at that moment: after a change of video inside the page, the state still holds the last
+   * video's number, and then nothing is kept. A name is never stored; core/src/zones.ts names the music
+   * categories only.
    */
   page_zone?: string;
   /** FR-T1.11: Bilibili's own music tag on the page ("发现《…》"), as it shows it: a song title; no artist is shown. */
@@ -275,6 +282,8 @@ export interface LivePage {
   page_music?: PageMusic;
   page_chapters?: Chapter[];
   page_chapters_more?: true;
+  /** FR-T1.11: the category number, digits only, sent only when the page's state names the video in the address. */
+  page_zone?: string;
 }
 
 /** D5 Keys: every line shown on the panel, with what the person did with it (T2.2–T2.6). */

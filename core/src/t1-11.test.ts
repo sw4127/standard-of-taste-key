@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
  * T1.11 What the page says the video is (FR-T1.11, Amendment of 2026-12-14): `page_music`, `title_says`,
- * `page_chapters` with `page_chapters_more`, `is_music` with `music_why`; `page_zone` is never set, because
- * Bilibili's page shows no category (checked on the live page on 2026-12-21).
+ * `page_chapters` with `page_chapters_more`, `is_music` with `music_why`. `page_zone` is never read from what
+ * the page shows, because Bilibili's page shows no category (checked on the live page on 2026-12-21); it comes
+ * only from the page's own state under a guard, tested in t1-11-zone.test.ts.
  *
  * Page-shaped fixtures only: the description block (`#v_desc .basic-desc-info`, lines separated by line
  * breaks) and Bilibili's music tag (`.bgm-tag .bgm-link`, "发现《…》") as read on the live page. Titles, IDs,
@@ -50,7 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("page_zone: never stored (the page shows no category)", () => {
+describe("page_zone: never guessed from what the page shows", () => {
   it("a page with a tag that names a category gets no page_zone; nothing on a row is guessed from tags", () => {
     const facts = readPage(page({ tags: ["音乐", "翻唱"] }), URL_A)!;
     const r = rowFor({ ...msg(), facts }, null, "2026-12-21T10:00:00")!;
@@ -289,7 +290,7 @@ describe("nothing new on any screen, nothing fetched, the content script stands 
     for (const f of files) {
       const src = readFileSync(join(import.meta.dirname, f), "utf8");
       // NowPlaying passes them to the store and draws none of them.
-      const drawn = src.replace(/t111Fields\([^)]*\)/g, "").replace(/live\.page_(music|chapters)|row\.page_(music|chapters)|row\.title_says/g, "");
+      const drawn = src.replace(/t111Fields\([^)]*\)/g, "").replace(/live\.page_(music|chapters|zone)|row\.page_(music|chapters|zone)|row\.title_says/g, "");
       expect(drawn, f).not.toMatch(/page_music|page_chapters|title_says|is_music|music_why|page_zone/);
     }
   });

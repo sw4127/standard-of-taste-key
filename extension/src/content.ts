@@ -14,7 +14,7 @@ import type { BeganHow, EndedHow, LivePage } from "@sot/core/src/model";
 import { isHistoryPage, readHistory } from "./history";
 import {
   actionKind, beganOnChange, beganOnOpen, beganOnReplay, HeardClock, isNextInList, isRestart, RESTART_ACTION_MS, localIso, mediaOf, pageSays, readPage, readShown, SETTLE_MS, titleStillOld,
-  videoIdOf, type ActionMark, type PageFacts, type Shown,
+  videoIdOf, ZONE_ASK, zoneFor, zoneFrom, type ActionMark, type PageFacts, type Shown, type ZoneSaid,
 } from "./page";
 
 /** `history`: the page in front is his Bilibili history page, which the panel may offer to read (T1.5). */
@@ -46,6 +46,12 @@ let tabMuted: boolean | undefined;
 let shownNow: Shown | undefined;
 /** FR-T1.11: what the page showed for the video before, when this play's video came by a change inside the page. */
 let shownBefore: Shown | undefined;
+/**
+ * FR-T1.11 `page_zone`: the category the page-world script (zone-main.ts) last said, kept only if its BV id
+ * was the address's video when it came. Sent with a report only while it still names the play's video and
+ * the address's (page.ts, zoneFor).
+ */
+let zoneSaid: ZoneSaid | undefined;
 
 let media: HTMLMediaElement | null = null;
 let playing = false;
@@ -121,7 +127,7 @@ const snapshot = (): LiveMessage => {
   let says = {};
   if (facts && !hold) {
     shownNow = readShown(document);
-    says = pageSays(shownNow, shownBefore);
+    says = { ...pageSays(shownNow, shownBefore), ...zoneFor(zoneSaid, facts, location.href) };
   }
   return {
     type: "key:page", facts, play_token: token, heard_seconds: heard, playing: live, ended: clock.ended, duration_seconds: length, ...(began ? { began_at: began } : {}),
@@ -206,6 +212,7 @@ function settle(next: PageFacts | null) {
   }
   facts = next;
   if (facts && !length) length = d;
+  askZone();
   send();
 }
 
@@ -328,6 +335,24 @@ chrome.runtime.onMessage.addListener((msg: { type?: string; muted?: boolean }, _
   if (msg?.type === "key:muted") tabMuted = !!msg.muted;
 });
 
+// ---- FR-T1.11 `page_zone` -----------------------------------------------------------------------------
+
+/** Ask the page-world script to say the zone again (it also says it once when it starts, which may be before or after this script). */
+// Never allowed to throw: an error here, at the script's start, would stop every play being recorded.
+const askZone = () => {
+  try {
+    window.postMessage({ type: ZONE_ASK }, location.origin);
+  } catch {
+    // No zone this time; the play is recorded without one.
+  }
+};
+addEventListener("message", (e: MessageEvent) => {
+  const z = zoneFrom(e.source, window, e.data, location.href);
+  if (!z) return;
+  zoneSaid = z;
+  send(); // a play already under way carries it from its next report; the store keeps the first value seen
+});
+askZone();
 
 setInterval(check, 1000);
 // The last seconds heard before the tab closes or leaves the page. A video still held when the tab closes

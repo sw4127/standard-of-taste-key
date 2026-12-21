@@ -12,6 +12,7 @@ import { withEvidence } from "./evidence";
 import { localIso } from "./localtime";
 import type { LivePage, PageFacts, PlayRow } from "./model";
 import { getPlay, loadSettings, updatePlay, updatePlays, type Settings } from "./storage";
+import { zoneTid } from "./zones";
 
 export { localIso };
 
@@ -65,11 +66,14 @@ export function t110Fields(msg: LivePage, earlier: PlayRow | null, heard: number
 export function t111Fields(msg: LivePage, earlier: PlayRow | null): Partial<PlayRow> {
   if (earlier && earlier.title_says === undefined) return {};
   const music = earlier?.page_music ?? msg.page_music;
+  // A zone from a message counts only in the form the content script sends: digits, no name.
+  const zone = earlier?.page_zone ?? (zoneTid(msg.page_zone) !== undefined ? msg.page_zone : undefined);
   const chapters = earlier?.page_chapters ?? msg.page_chapters;
   const more = earlier?.page_chapters ? earlier.page_chapters_more : msg.page_chapters_more;
   return {
     title_says: earlier?.title_says ?? [],
     ...(music ? { page_music: music } : {}),
+    ...(zone ? { page_zone: zone } : {}),
     ...(chapters ? { page_chapters: chapters, ...(more ? { page_chapters_more: true as const } : {}) } : {}),
   };
 }

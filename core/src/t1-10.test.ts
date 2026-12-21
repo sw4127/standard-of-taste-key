@@ -863,7 +863,10 @@ describe("every new field: rows from before, both paths, export, erase, and noth
     const T15_WORDS: Record<string, string[]> = { "extension/src/sidepanel.tsx": ["@sot/core/ui/HistoryKeep", "key:read-history"] };
     for (const f of files.filter((x) => !T15_FILES.includes(x))) {
       const before = execSync(`git show de12fb5:${f}`, { cwd: root, encoding: "utf8" });
-      expect([...words(readFileSync(join(root, f), "utf8"))].sort(), f).toEqual([...new Set([...words(before), ...(T15_WORDS[f] ?? [])])].sort());
+      // T1.11 page_zone (2026-12-21): the manifest gained the page-world script's entry. These three words are
+      // its configuration, read by Chrome, never shown to a person; no other word may be added.
+      const config = f === "extension/public/manifest.json" ? ["MAIN", "world", "zone.js"] : [];
+      expect([...words(readFileSync(join(root, f), "utf8"))].filter((w) => !config.includes(w)).sort(), f).toEqual([...new Set([...words(before), ...(T15_WORDS[f] ?? [])])].sort());
     }
     // The content script draws nothing on any Bilibili page.
     const content = readFileSync(join(root, "extension/src/content.ts"), "utf8") + readFileSync(join(root, "extension/src/page.ts"), "utf8");

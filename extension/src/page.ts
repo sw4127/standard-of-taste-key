@@ -392,3 +392,47 @@ export function pageSays(now: Shown, before: Shown | undefined): Pick<LivePage, 
     ...(ch ? { page_chapters: ch.chapters, ...(ch.more ? { page_chapters_more: true as const } : {}) } : {}),
   };
 }
+
+// ---- FR-T1.11 `page_zone`: the category number, from the page's own world -----------------------------
+
+/**
+ * The two message types between the page-world script (zone-main.ts) and this content script. Written out
+ * in both files, because a shared module would be split into a chunk and neither script could load; a test
+ * holds the two copies equal.
+ */
+export const ZONE_SAY = "the-key:page-zone";
+export const ZONE_ASK = "the-key:page-zone-ask";
+
+/** A zone the page-world script said: the video its state names, and that video's category number. */
+export interface ZoneSaid {
+  bvid: string;
+  tid: number;
+}
+
+const BV_ONLY = /^BV[0-9A-Za-z]{10}$/;
+
+/**
+ * A message from the page-world script, checked strictly, or undefined. Only a message posted by this
+ * window, of exactly the shape { type, bvid, tid } with a BV id and a whole category number, whose BV id is
+ * the video in the address at this moment. After a change of video inside the page, the page's state still
+ * names the last video, so its number is refused here.
+ */
+export function zoneFrom(source: unknown, self: unknown, data: unknown, url: string): ZoneSaid | undefined {
+  if (source !== self || typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
+  const d = data as Record<string, unknown>;
+  const keys = Object.keys(d).sort().join(",");
+  if (keys !== "bvid,tid,type" || d.type !== ZONE_SAY) return undefined;
+  if (typeof d.bvid !== "string" || !BV_ONLY.test(d.bvid)) return undefined;
+  if (typeof d.tid !== "number" || !Number.isInteger(d.tid) || d.tid < 1 || d.tid > 99999) return undefined;
+  if (d.bvid !== videoIdOf(url)) return undefined;
+  return { bvid: d.bvid, tid: d.tid };
+}
+
+/**
+ * The `page_zone` to send with a report: the number as digits, only while the zone said names both the
+ * video the play is of and the video in the address now. Otherwise nothing.
+ */
+export function zoneFor(said: ZoneSaid | undefined, facts: PageFacts | null, url: string): Pick<LivePage, "page_zone"> {
+  if (!said || !facts || said.bvid !== facts.video_id || said.bvid !== videoIdOf(url)) return {};
+  return { page_zone: String(said.tid) };
+}
